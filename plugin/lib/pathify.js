@@ -1,8 +1,8 @@
 // 把消息里的图换成「Saved attachments: <本机路径>」。
 //
 // 单拎出来，是因为两个地方都要用它：
-//   · vision-bridge.js 在 `llm/stream` 上换（第一道）
-//   · provider.js 在适配器发请求前再换一次（第二道，防漏）
+//   · native-images.js 转不动的图（太大 / 读不到 / offload 了）留在原地，由这里换成路径；
+//   · provider.js 在原生直传被上游拒（400/413）之后，整轮退回这条老路。
 // 两边共用一个实现，行为才不会各说各话。
 
 import { attachmentBlockText, contentHasImageish } from "./attachment-path.js"

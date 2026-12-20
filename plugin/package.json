@@ -1,10 +1,10 @@
 {
   "name": "local-marvis",
-  "version": "0.8.4",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
-  "description": "腾讯的鱼（Marvis）——手机端登录 + 对话 provider + Web 后台（2026-12 新协议；指纹可由登录 App 送来）",
+  "description": "腾讯的鱼（Marvis）——手机端登录 + 对话 provider + Web 后台（2026-12 新协议；指纹可由登录 App 送来；图片直传主模型，退路走视觉槽位）",
   "exports": {
     ".": {
       "default": "./lib/index.js"

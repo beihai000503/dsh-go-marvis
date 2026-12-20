@@ -9,6 +9,7 @@ import { DEFAULT_MODEL, canonicalModelId, models } from "./marvis/consts.js"
 import { CHAT_URL, llmHeaders } from "./marvis/protocol.js"
 import { ensureAccount } from "./marvis/auth.js"
 import { markChannelBad, markChannelOk } from "./marvis/channel.js"
+import { disableNativeImages, hydrateMessages, nativeImagesEnabled } from "./native-images.js"
 import { pathifyMessages } from "./pathify.js"
 import { ROUTE, ROUTE_LABEL } from "./route.js"
 
@@ -69,10 +70,9 @@ function normalizeEffort(value) {
 /**
  * 声明给宿主看的输入模态。
  *
- * 这条路由的模型本身是纯文本的，但看图不走上游：图到适配器之前就被贴图桥
- * 换成 `Saved attachments: <本机路径>`，真看图交给视觉槽位（jiajia_look）。
- * 所以对宿主一律声明「能收图」——声明成纯文本的话，App 会把图当文件发，
- * 那句「当前模型未声明支持图片，已按文件发送」就出来了，桥连图片块都见不着。
+ * 2026-12-20 起图是**直传**的（deepseek-v4.1-flash 那几路实测都吃 image_url，
+ * 见 native-images.js 的头注）。所以这里声明「能收图」是实话，不是凑数。
+ * 万一上游那天不收了，适配器自己会把图退回 `Saved attachments:` + jiajia_look。
  */
 const VISION_CAPABLE = Object.freeze(["text", "image"])
 
@@ -253,10 +253,19 @@ function toChatMessages(list) {
       continue
     }
     const blocks = toBlocks(m?.content)
-    // 图片/文件块到这儿应该已经被 pathify 换成文字了；万一还剩（offloaded 的、
-    // 或者贴图桥没装上的），一律不要把 base64 塞给上游——这里只留文字。
     const text = textOf(blocks)
-    if (text !== "") out.push({ role: "user", content: text })
+    // 图走原生直传：hydrateMessages 已经把图片块换成 image_url 了，原样带上。
+    // 没能转过去的（太大、读不到、被 offload）到这儿还剩图片块或文件块，
+    // 一律不要塞给上游——老路那边 pathify 已经把它们换成路径文字了。
+    const images = blocks.filter((b) => b?.type === "image_url" && typeof b?.image_url?.url === "string")
+    if (images.length === 0) {
+      if (text !== "") out.push({ role: "user", content: text })
+      continue
+    }
+    const parts = []
+    if (text !== "") parts.push({ type: "text", text })
+    parts.push(...images)
+    out.push({ role: "user", content: parts })
   }
   return out
 }
@@ -464,40 +473,59 @@ export class MarvisAdapter {
     }
     const display = String(options.model ?? "").replace(/^marvis\//, "")
     const slot = canonicalModelId(display || DEFAULT_MODEL)
-    // 第二道保险：贴图桥没装上、或者它漏了什么，这里再把图换成路径文字。
-    // 纯文本上游收到 base64 就是 400，宁可多转一次。
-    const messages = await pathifyMessages(options.messages, this.attachmentsOf(), options.signal)
-    // 发出去之前把那句被上游拦掉的自我介绍换掉（见 DSH_IDENTITY 的注释）。
-    const chatMessages = toChatMessages(messages ?? options.messages).map((m) =>
-      m !== null && typeof m === "object" && m.content !== undefined
-        ? { ...m, content: sanitizeContent(m.content) }
-        : m)
-    const payload = {
-      model: slot,
-      messages: typeof options.system === "string" && options.system !== ""
-        ? [{ role: "system", content: sanitizeForUpstream(options.system) }, ...chatMessages]
-        : chatMessages,
-      stream: true,
-      stream_options: { include_usage: true },
+    const attachments = this.attachmentsOf()
+    const original = Array.isArray(options.messages) ? options.messages : []
+
+    // ── 图：优先直传 ─────────────────────────────────────────
+    // native-images 把图片块翻成 image_url；转不动的（太大、读不到、offload 了）
+    // 还留在原地，交给 pathify 换成 `Saved attachments: <路径>`，让模型用
+    // jiajia_look 走视觉槽位。两条路可以同时出现在一轮里。
+    let workingMessages = original
+    let injected = 0
+    if (nativeImagesEnabled()) {
+      const hydrated = await hydrateMessages(original, attachments, options.signal)
+      workingMessages = hydrated.messages
+      injected = hydrated.images
     }
-    const tools = toTools(options.tools)
-    if (tools.length > 0) payload.tools = tools
-    if (Number.isFinite(options.maxTokens) && options.maxTokens > 0) payload.max_tokens = options.maxTokens
-    if (typeof options.temperature === "number") payload.temperature = options.temperature
-    if (Array.isArray(options.stop) && options.stop.length > 0) payload.stop = options.stop
-    if (normalizeEffort(options.reasoningEffort) !== undefined) {
-      payload.reasoning_effort = normalizeEffort(options.reasoningEffort)
-    }
-    // 选最深的档却没给够天花板 = 白选（实测 max_tokens=512 时推理就顶在 512）。
-    // 只在宿主没给或给得太小时补，不压低它已经给的大值。
-    const needFloor = EFFORT_MAX_TOKENS_FLOOR[payload.reasoning_effort]
-    if (needFloor !== undefined && !(Number(payload.max_tokens) >= needFloor)) {
-      payload.max_tokens = needFloor
+    const bridged = await pathifyMessages(workingMessages, attachments, options.signal)
+    if (bridged !== null) workingMessages = bridged
+
+    /** 把一份消息拼成请求体。换图重发的时候要用同一个拼法，别走样。 */
+    const buildBody = (list) => {
+      // 发出去之前把那句被上游拦掉的自我介绍换掉（见 DSH_IDENTITY 的注释）。
+      const chatMessages = toChatMessages(list).map((m) =>
+        m !== null && typeof m === "object" && m.content !== undefined
+          ? { ...m, content: sanitizeContent(m.content) }
+          : m)
+      const payload = {
+        model: slot,
+        messages: typeof options.system === "string" && options.system !== ""
+          ? [{ role: "system", content: sanitizeForUpstream(options.system) }, ...chatMessages]
+          : chatMessages,
+        stream: true,
+        stream_options: { include_usage: true },
+      }
+      const tools = toTools(options.tools)
+      if (tools.length > 0) payload.tools = tools
+      if (Number.isFinite(options.maxTokens) && options.maxTokens > 0) payload.max_tokens = options.maxTokens
+      if (typeof options.temperature === "number") payload.temperature = options.temperature
+      if (Array.isArray(options.stop) && options.stop.length > 0) payload.stop = options.stop
+      if (normalizeEffort(options.reasoningEffort) !== undefined) {
+        payload.reasoning_effort = normalizeEffort(options.reasoningEffort)
+      }
+      // 选最深的档却没给够天花板 = 白选（实测 max_tokens=512 时推理就顶在 512）。
+      // 只在宿主没给或给得太小时补，不压低它已经给的大值。
+      const needFloor = EFFORT_MAX_TOKENS_FLOOR[payload.reasoning_effort]
+      if (needFloor !== undefined && !(Number(payload.max_tokens) >= needFloor)) {
+        payload.max_tokens = needFloor
+      }
+      return payload
     }
 
-    const body = JSON.stringify(payload)
+    const body = JSON.stringify(buildBody(workingMessages))
     let response = null
     let failure = null
+    let lastStatus = 0
 
     // 403/429/5xx 退避重试：风控拒绝多半是瞬时的，隔一两秒再发通常就通了。
     // 每次重试都重新算一遍请求头，让 MarvisExt 里的 nonce 是新的。
@@ -517,11 +545,42 @@ export class MarvisAdapter {
       if (response.ok) break
 
       const text = await response.text().catch(() => "")
+      lastStatus = response.status
       failure = classifyFailure(response.status, text)
       // 凭证过期重试也没用；参数不合法重试还是同一种错。
       if (!failure.retryable || attempt === UPSTREAM_RETRIES || options.signal?.aborted === true) break
       await sleep(UPSTREAM_BACKOFF_MS[attempt] ?? 3200)
       response = null
+    }
+
+    // ── 图被上游拒了：退回老路，这一轮照样能过去 ─────────────
+    // 只看「这一轮确实带了图」+ 400/413/415 这类参数/体积错误：
+    // 风控 403 和凭证 401 跟图没关系，别拿掉图去瞎试第二次。
+    if (injected > 0 && (response === null || !response.ok) && [400, 413, 415, 422].includes(lastStatus)) {
+      const fallback = await pathifyMessages(original, attachments, options.signal)
+      if (fallback !== null) {
+        disableNativeImages(`上游对带图的请求回了 HTTP ${lastStatus}`)
+        response = null
+        try {
+          response = await fetch(CHAT_URL, {
+            method: "POST",
+            headers: { ...llmHeaders(account, { model: slot }), accept: "text/event-stream" },
+            body: JSON.stringify(buildBody(fallback)),
+            signal: options.signal,
+          })
+        } catch (error) {
+          const aborted = options.signal?.aborted === true
+          yield { type: "finish", reason: { kind: aborted ? "aborted" : "error", failure: { message: `连不上腾讯上游：${error?.message ?? error}`, code: aborted ? "ABORTED" : "TRANSPORT" } } }
+          return
+        }
+        if (response.ok) {
+          markChannelOk()
+          yield * sseToChunks(response)
+          return
+        }
+        const text = await response.text().catch(() => "")
+        failure = classifyFailure(response.status, text)
+      }
     }
 
     if (response === null || !response.ok) {

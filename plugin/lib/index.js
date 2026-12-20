@@ -1,16 +1,16 @@
 // 插件入口：清单里声明的东西都在这里接上。
 //
-// ⚠ 这是**移植版**：本目录的鱼（marvis）是从
-//   电脑端那份 provider 抽出来、改成能在手机里独立跑的。协议层（头、签名、SSE、
-//   失败分类）两边一致，改动集中在「没有本地代理」和「图怎么给」这两处。
-//   改协议/指纹/请求组装，**先改正主再同步过来**，不然桌面和手机会各长各的。
+// ⚠ 这是**移植版**：本目录的鱼（marvis）是电脑端那份 provider 抽出来、改成能在手机里
+//   独立跑的。协议层（头、签名、SSE、失败分类）两边一致，改动集中在「没有本地代理」
+//   和「图怎么给」这两处。
 //
 // 五件事：
 //   ① 登录 —— 手机上的「鱼登录」App 抓到授权码后把凭证写进剪贴板，点「鱼·导入凭证」存下来。
 //   ② provider —— 把腾讯的鱼注册成 DSH 的一条路由（marvis），跟内置模型并排出现在选模型里。
 //   ③ 网页面板 —— client.js 那个管理页面的本机接口。
 //   ④ 通道健康 —— 通道好用就把「鱼·导入凭证」收起来，失效再露回来（见 channel.js）。
-//   ⑤ 看图 —— 主模型是纯文本的，图走视觉槽位换成文字（见 vision.js / vision-bridge.js）。
+//   ⑤ 看图 —— 主模型自己能看了，图直接发过去（native-images.js）；
+//      上游不接的时候自动退回「换成路径 + 视觉槽位」（vision.js / vision-bridge.js）。
 
 import { models } from "./marvis/consts.js"
 import { qimei36Info, setQimei36 } from "./marvis/fingerprint.js"
@@ -35,8 +35,9 @@ import {
 import { applyDefaultModel } from "./default-model.js"
 import { importActionListed, setImportActionVisible } from "./manifest-actions.js"
 import { applyMarvisProvider } from "./provider.js"
+import { visionMode } from "./native-images.js"
 import { analyzeImages, latestAttachments, VISION_LABEL } from "./vision.js"
-import { installVisionBridge, installVisionPrompt, readImageDenyReason, routeAcceptsImage } from "./vision-bridge.js"
+import { installVisionBridge, installVisionPrompt } from "./vision-bridge.js"
 import { installWebApi } from "./webapi.js"
 
 export const name = "local-marvis"
@@ -201,17 +202,34 @@ function deviceText(isZh) {
   return isZh ? `设备指纹 ${short} · ${from}` : `Device id ${short} · ${from}`
 }
 
+/**
+ * 看图现在走哪条路。
+ *
+ * 露在面板上是因为「图发过去没反应」最容易让人以为号坏了：
+ * 直传（正常）和退回视觉槽位（上游不接图时）在手机上看起来一样，
+ * 不写出来分不清。
+ */
+function visionText(isZh) {
+  const mode = visionMode()
+  if (mode.native) return isZh ? "看图 · 直传（主模型自己看）" : "Vision · native"
+  const until = new Date(mode.until)
+  const hm = `${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")}`
+  return isZh
+    ? `看图 · 退回视觉槽位（${mode.reason}，${hm} 后再试直传）`
+    : `Vision · via HY-Vision (${mode.reason}, retry native after ${hm})`
+}
+
 export function apply(ctx) {
   // ── 路由：腾讯的鱼 ───────────────────────────────────────────
   ctx.inject(["llm"], (ctx) => {
     applyMarvisProvider(ctx)
   })
 
-  // ── 贴图桥：纯文本模型也能"收到"图片 ────────────────────────
-  //  App 那句「当前模型未声明支持图片，已按文件发送」就是这一关拦的：
+  // ── 贴图准入：让 App 把图当图交上来 ────────────────────────
+  //  App 那句「当前模型未声明支持图片，已按文件发送」是这一关拦的：
   //  resolveModelInfo 里没有 'image'，它就把图改叫文件发。
-  //  这层给自己这条路由**补上** 'image'（不是摘掉——摘掉等于说"连图都不认识"），
-  //  再把图片块换成 `Saved attachments: <本机路径>`，模型拿路径来调 jiajia_look。
+  //  0.9.0 起图是直传的，这里只为确保图片块真的到适配器手上；
+  //  怎么发（image_url / 老路的路径文字）由 provider.js 决定。
   //
   //  ⚠ 必须挂在 inject(['llm']) 里面：套壳要拿 ctx.llm，顶层这会儿还没有。
   try {
@@ -225,7 +243,7 @@ export function apply(ctx) {
     console.error("[local-marvis] 贴图桥装上失败：", String(error?.message ?? error))
   }
 
-  // 系统提示里那段规矩：见到 `Saved attachments: <路径>` 就调 jiajia_look。
+  // 系统提示里那段规矩：图能直看；万一见到 `Saved attachments: <路径>` 就调 jiajia_look。
   // systemPrompt 是独立服务，用 inject 挂——没这服务的宿主上整包也别跟着起不来。
   try {
     ctx.inject(["systemPrompt"], (spCtx) => {
@@ -236,15 +254,11 @@ export function apply(ctx) {
     console.error("[local-marvis] 看图提示词挂上失败：", String(error?.message ?? error))
   }
 
-  // ── 工具：jiajia_look（把图交给视觉模型，只把文字拿回来）─────
+  // ── 工具：jiajia_look（备用看图通道：图交给视觉模型，只把文字拿回来）──
   if (typeof ctx.inject === "function") {
     ctx.inject(["tools"], (toolCtx) => {
       const tools = toolCtx?.tools
       if (tools === undefined || tools === null || typeof tools.register !== "function") return
-      // 这个 ctx 只声明了 tools，直接读 toolCtx.llm 会抛
-      // `cannot get property "llm" without inject`。
-      // 要用 llm 一律走 get()：未挂载时返回 undefined，不抛。
-      const llmOf = () => (typeof toolCtx.get === "function" ? toolCtx.get("llm") : undefined)
       const okSchema = {
         type: "object",
         additionalProperties: false,
@@ -261,7 +275,7 @@ export function apply(ctx) {
           tools.register({
             name: "jiajia_look",
             description:
-              "让佳佳亲眼看图。当前主模型是纯文本的，read_image 用不了，所以看图必须走这个工具：把图发给视觉模型（HY-Vision），只把文字描述拿回来。图片路径写在 image 里，要看好几张就用 images 一次给全（同一次请求，能对照着说）。也可以直接写 recent / latest 表示「最近发来的那张」。想细看某处就用 question 问，比如「这块报错写的什么」「这两张差在哪」。",
+              "让佳佳用视觉模型再看一遍图（备用通道）。主模型本来就能直接看图，只有图没直传成功、你看到的是一行 `Saved attachments: <路径>` 的时候才需要调这个：把图发给视觉模型（HY-Vision），只把文字描述拿回来。图片路径写在 image 里，要看好几张就用 images 一次给全（同一次请求，能对照着说）。也可以直接写 recent / latest 表示「最近发来的那张」。想细看某处就用 question 问，比如「这块报错写的什么」「这两张差在哪」。",
             parameters: {
               type: "object",
               additionalProperties: false,
@@ -333,26 +347,7 @@ export function apply(ctx) {
         console.error("[local-marvis] jiajia_look 注册失败：", String(error?.message ?? error))
       }
 
-      // read_image 在纯文本路由上是死路，报错还长得让人想骂——
-      // 直接在 pre-execute 挡掉，把模型赶到 jiajia_look 去。
-      try {
-        if (typeof toolCtx.on === "function") {
-          const install = () =>
-            toolCtx.on("tools/pre-execute", async (exec, next) => {
-              if (exec?.name !== "read_image") return next()
-              if (await routeAcceptsImage(llmOf(), exec?.agent, exec?.signal)) return next()
-              const filePath =
-                exec?.arguments !== null && typeof exec?.arguments === "object" && typeof exec.arguments.file_path === "string"
-                  ? exec.arguments.file_path
-                  : ""
-              return { kind: "deny", reason: readImageDenyReason(filePath) }
-            })
-          if (typeof ctx.effect === "function") ctx.effect(install)
-          else install()
-        }
-      } catch {
-        /* 挡不上也不影响 jiajia_look */
-      }
+      // read_image 不挡了：0.9.0 起主模型能直看图，这个工具该能用就用。
     })
   }
 
@@ -555,6 +550,7 @@ export function apply(ctx) {
             },
             { type: "text", text: channelText(isZh), tone: ch.state === "bad" ? "danger" : "muted" },
             { type: "text", text: deviceText(isZh), tone: "muted" },
+            { type: "text", text: visionText(isZh), tone: "muted" },
             {
               type: "metric",
               label: isZh ? "可用 token" : "Available",
