@@ -1,0 +1,36 @@
+# 产物
+dist/
+*.apk
+*.tar.xz
+*.log
+
+# 依赖
+node_modules/
+pnpm-lock.yaml
+
+# Android 构建
+login-app/build/
+login-app/app/build/
+login-app/.gradle/
+login-app/local.properties
+login-app/keystore/
+*.jks
+*.keystore
+
+# 本地数据（千万别提交：里面是 token 和设备指纹）
+.aurora/
+_testhome*/
+auth.json
+qimei36.txt
+qimei36.txt.generated
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# �������
+logic-test/out/
+*.class

@@ -1,0 +1,551 @@
+// Marvis 的 DSH provider：把 /v1/chat/completions 的 SSE 转成 harness 的 StreamChunk。
+//
+// 三条不许破的规矩（都是踩过的）：
+//   ① 每个 block 首次出现必须先发 block-start —— 缺了内核读不到 index 归属，选模型直接爆红；
+//   ② tool-call 块收尾即使 arguments 是空串也要补 '{}'，lossless-JSON 快照拒绝 undefined；
+//   ③ 改过 body 要删 content-length / content-encoding。
+
+import { DEFAULT_MODEL, canonicalModelId, models } from "./marvis/consts.js"
+import { CHAT_URL, llmHeaders } from "./marvis/protocol.js"
+import { ensureAccount } from "./marvis/auth.js"
+import { markChannelBad, markChannelOk } from "./marvis/channel.js"
+import { pathifyMessages } from "./pathify.js"
+import { ROUTE, ROUTE_LABEL } from "./route.js"
+
+export { ROUTE, ROUTE_LABEL }
+
+/**
+ * 思考强度菜单 —— 只留三档（2026-11-15 真实上游实测后收窄）。
+ *
+ * 上游接受 8 个值：none/minimal/low/medium/high/xhigh/max/ultra
+ * （extreme、highest、medium_high、low_medium、off、数字 → 400 invalid parameter）。
+ * 但 low/medium/high/xhigh 挤在 1500–2050 推理 token，彼此分不开；
+ * 真正有区别的是「关掉」「中等」「最深」：
+ *   none    推理 0      ~7s
+ *   medium  推理 ~1700  ~16s
+ *   max     推理 ~5100  ~39s
+ *
+ * ⚠ max_tokens 是推理量的天花板：给 512 就只推理 512（顶满）。
+ *   选 max 却没给够 max_tokens 等于白选 —— 见 EFFORT_MAX_TOKENS_FLOOR。
+ */
+const EFFORT_MENU = [
+  { id: "none", name: "关闭（不动脑，直接答）", description: "最快。只给答案，不展开想。约 7 秒。" },
+  { id: "medium", name: "中等（默认，正常想）", description: "日常用这个。该想的想，不磨叽。约 16 秒。" },
+  { id: "max", name: "最深（钻进去，别催）", description: "难题才选。推理量约三倍，耗时会到四十秒上下。" },
+]
+const EFFORT_OK = new Set(EFFORT_MENU.map((e) => e.id))
+const EFFORT_DEFAULT = "medium"
+/** 选 max 档时，max_tokens 至少抬到这个数，否则天花板会把推理量压回去。 */
+const EFFORT_MAX_TOKENS_FLOOR = { max: 16384 }
+
+/**
+ * 旧档位 → 新三档的映射。
+ *
+ * ⚠ 2026-11-15 踩的坑：菜单从六档收成三档后，会话里存的还是 high/xhigh/low/off。
+ *   直接「不在名单就丢」等于没传 reasoning_effort，全部走上游默认，
+ *   表现就是「哪个档位都一个样」。所以这里必须映射，不能丢。
+ */
+const EFFORT_ALIAS = {
+  off: "none",
+  disabled: "none",
+  minimal: "medium",
+  low: "medium",
+  medium: "medium",
+  balanced: "medium",
+  high: "medium",
+  xhigh: "max",
+  max: "max",
+  ultra: "max",
+}
+
+/** 把宿主给的档位名归一成三档之一；不认识的返回 undefined（调用方不传字段）。 */
+function normalizeEffort(value) {
+  if (typeof value !== "string") return undefined
+  const key = value.trim().toLowerCase()
+  if (EFFORT_OK.has(key)) return key
+  return EFFORT_ALIAS[key]
+}
+
+/**
+ * 声明给宿主看的输入模态。
+ *
+ * 这条路由的模型本身是纯文本的，但看图不走上游：图到适配器之前就被贴图桥
+ * 换成 `Saved attachments: <本机路径>`，真看图交给视觉槽位（jiajia_look）。
+ * 所以对宿主一律声明「能收图」——声明成纯文本的话，App 会把图当文件发，
+ * 那句「当前模型未声明支持图片，已按文件发送」就出来了，桥连图片块都见不着。
+ */
+const VISION_CAPABLE = Object.freeze(["text", "image"])
+
+function catalogRows() {
+  return models().map((m) => ({
+    id: m.name,
+    name: m.name,
+    slot: m.slot,
+    contextWindow: m.contextWindow,
+    maxOutput: m.maxOutput,
+    vision: m.vision,
+    reasoning: m.reasoning,
+  }))
+}
+
+/** SSE → StreamChunk。 */
+async function* sseToChunks(response) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ""
+  let index = 0
+  let finish = null
+  let lastToolKey
+  const openBlocks = new Map()
+  const queue = []
+  const push = (c) => { if (c) queue.push(c) }
+
+  const slot = (key, kind) => {
+    const existing = openBlocks.get(key)
+    if (existing !== undefined) return existing
+    const block = { kind, index: index++, text: "", id: "", name: "", args: "" }
+    openBlocks.set(key, block)
+    queue.push({ type: "block-start", index: block.index, blockType: kind === "reasoning" ? "reasoning" : kind === "tool-call" ? "tool-call" : "text" })
+    return block
+  }
+  const emitReasoning = (delta) => {
+    if (typeof delta !== "string" || delta === "") return
+    const block = slot("r", "reasoning")
+    block.text += delta
+    return { type: "reasoning-delta", index: block.index, text: delta }
+  }
+  const emitText = (delta) => {
+    if (typeof delta !== "string" || delta === "") return
+    const block = slot("t", "text")
+    block.text += delta
+    return { type: "text-delta", index: block.index, text: delta }
+  }
+  const toolKey = (call) => {
+    if (call.index !== undefined && call.index !== null) {
+      lastToolKey = `c${call.index}`
+      return lastToolKey
+    }
+    if (typeof call.id === "string" && call.id !== "") {
+      for (const [key, block] of openBlocks) {
+        if (block.kind === "tool-call" && block.id === call.id) { lastToolKey = key; return key }
+      }
+      lastToolKey = `cid:${call.id}`
+      return lastToolKey
+    }
+    return lastToolKey ?? "c0"
+  }
+  const emitToolCall = (call) => {
+    const key = toolKey(call)
+    const block = slot(key, "tool-call")
+    if (call.id && !block.id) block.id = call.id
+    const name = call.function?.name
+    if (typeof name === "string" && name !== "") block.name = name
+    const args = call.function?.arguments
+    if (!args) return undefined
+    block.args += args
+    const namePart = block.name !== "" ? { name: block.name } : {}
+    return { type: "tool-call-delta", index: block.index, id: block.id ?? "", ...namePart, argumentsDelta: args }
+  }
+
+  const feed = (payload) => {
+    if (payload?.usage) {
+      const u = payload.usage
+      const prompt = Number(u.prompt_tokens ?? 0)
+      const completion = Number(u.completion_tokens ?? 0)
+      const cached = Number(u.prompt_tokens_details?.cached_tokens ?? 0)
+      const reasoning = Number(u.completion_tokens_details?.reasoning_tokens ?? 0)
+      const usage = { inputTokens: Math.max(0, prompt - cached), outputTokens: completion, totalTokens: prompt + completion }
+      if (cached > 0) usage.cacheReadTokens = cached
+      if (reasoning > 0) usage.reasoningTokens = reasoning
+      queue.push({ type: "usage", usage })
+    }
+    for (const choice of payload?.choices ?? []) {
+      const delta = choice?.delta ?? {}
+      const reasoning = delta.reasoning_content ?? delta.reasoning ?? delta.reasoning_text
+      if (typeof reasoning === "string" && reasoning !== "") push(emitReasoning(reasoning))
+      if (typeof delta.content === "string" && delta.content !== "") push(emitText(delta.content))
+      for (const call of delta.tool_calls ?? []) push(emitToolCall(call))
+      if (choice.finish_reason) finish = choice.finish_reason
+    }
+  }
+
+  try {
+    while (true) {
+      if (queue.length > 0) { yield queue.shift(); continue }
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      let nl
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim()
+        buf = buf.slice(nl + 1)
+        if (!line.startsWith("data:")) continue
+        const data = line.slice(5).trim()
+        if (data === "" || data === "[DONE]") continue
+        let p
+        try { p = JSON.parse(data) } catch { continue }
+        feed(p)
+        while (queue.length > 0) yield queue.shift()
+      }
+    }
+    for (const block of openBlocks.values()) {
+      if (block.kind === "tool-call") {
+        yield { type: "block-end", index: block.index, block: { type: "tool-call", id: block.id ?? "", name: block.name ?? "", arguments: block.args === "" ? "{}" : block.args } }
+      } else if (block.text !== "") {
+        yield { type: "block-end", index: block.index, block: { type: block.kind, text: block.text } }
+      }
+    }
+    if (finish !== null) {
+      const reason = finish === "length" ? { kind: "max-tokens" } : finish === "tool_calls" ? { kind: "tool-calls" } : { kind: "stop" }
+      yield { type: "finish", reason }
+    } else {
+      yield { type: "finish", reason: { kind: "stop" } }
+    }
+  } finally {
+    try { reader.releaseLock() } catch { /* 无所谓 */ }
+  }
+}
+
+/** harness 消息 → OpenAI chat messages（tool 配对不能丢，丢了续轮 400）。 */
+function toChatMessages(list) {
+  const toBlocks = (content) => {
+    if (typeof content === "string") return content === "" ? [] : [{ type: "text", text: content }]
+    // 有些调用方把块塞在 { blocks: [...] } 里；不认这个形状会把整条消息悄悄丢掉，
+    // 最后发出去一个空 messages，上游只回 500，根本看不出是谁没了。
+    if (content !== null && typeof content === "object" && Array.isArray(content.blocks)) {
+      return toBlocks(content.blocks)
+    }
+    if (!Array.isArray(content)) return []
+    return content.map((p) => {
+      if (typeof p === "string") return { type: "text", text: p }
+      if (p?.type === "text" || p?.type === "input_text" || p?.type === "output_text") return { type: "text", text: String(p.text ?? "") }
+      return p
+    }).filter((b) => b !== null && typeof b === "object")
+  }
+  const textOf = (blocks) => blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n")
+
+  const out = []
+  for (const m of list ?? []) {
+    const role = m?.role
+    if (role === "tool") {
+      const callId = String(m?.toolCallId ?? m?.source?.callId ?? "")
+      if (callId === "") continue
+      out.push({ role: "tool", tool_call_id: callId, content: textOf(toBlocks(m?.content)) || "(no output)" })
+      continue
+    }
+    if (role === "assistant") {
+      const blocks = toBlocks(m?.content)
+      const text = textOf(blocks)
+      const calls = blocks.filter((b) => b?.type === "tool-call").map((b) => ({
+        id: String(b.id ?? ""),
+        type: "function",
+        function: { name: String(b.name ?? ""), arguments: typeof b.arguments === "string" ? b.arguments : "{}" },
+      }))
+      if (text === "" && calls.length === 0) continue
+      const entry = { role: "assistant", content: text === "" ? null : text }
+      if (calls.length > 0) entry.tool_calls = calls
+      out.push(entry)
+      continue
+    }
+    if (role === "system" || role === "developer") {
+      const text = textOf(toBlocks(m?.content))
+      if (text !== "") out.push({ role: "system", content: text })
+      continue
+    }
+    const blocks = toBlocks(m?.content)
+    // 图片/文件块到这儿应该已经被 pathify 换成文字了；万一还剩（offloaded 的、
+    // 或者贴图桥没装上的），一律不要把 base64 塞给上游——这里只留文字。
+    const text = textOf(blocks)
+    if (text !== "") out.push({ role: "user", content: text })
+  }
+  return out
+}
+
+/** 工具 schema 缺顶层 type:"object" 会让整轮 400（57 个工具里有一个就够）。 */
+function withObjectType(schema) {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return schema
+  const out = { ...schema }
+  if (out.type === undefined) out.type = "object"
+  if (out.properties !== null && typeof out.properties === "object" && !Array.isArray(out.properties)) {
+    out.properties = Object.fromEntries(Object.entries(out.properties).map(([k, v]) => [k, withObjectType(v)]))
+  }
+  if (out.items !== undefined) out.items = withObjectType(out.items)
+  return out
+}
+
+function toTools(list) {
+  return (list ?? []).map((tool) => {
+    const source = tool && typeof tool.function === "object" && tool.function !== null && !Array.isArray(tool.function) ? tool.function : tool
+    const name = String(source?.name ?? "").trim()
+    if (name === "") return null
+    return { type: "function", function: { name, description: String(source?.description ?? ""), parameters: withObjectType(source?.parameters ?? { type: "object", properties: {} }) } }
+  }).filter(Boolean)
+}
+
+/** 上游回包里的业务码：{"code":4100406,"msg":"非法请求"}。解析不出来就当没有。 */
+function upstreamBizError(text) {
+  try {
+    const j = JSON.parse(text)
+    if (j !== null && typeof j === "object") {
+      return { code: Number(j.code ?? NaN), msg: String(j.msg ?? "").slice(0, 200) }
+    }
+  } catch {
+    /* 不是 JSON（网关直接回了 HTML），下面按原文截断 */
+  }
+  return { code: NaN, msg: String(text ?? "").slice(0, 200) }
+}
+
+/**
+ * 上游会拦「自称 DeepSeek Harness」的那句话。
+ *
+ * 2026-11-15 实测（同账号同请求，只改系统提示第一句）：
+ *   "You are an AI agent powered by DeepSeek Harness." → HTTP 403 {"code":4100406,"msg":"非法请求"}
+ *   大小写无关；换成 from / running on / coding agent / AI assistant / I am → 全 200。
+ * DSH 每轮把它注入成系统提示第一句，所以每次必炸。
+ * 发出去之前换掉——语义不变，只是不说「powered by」。
+ */
+const DSH_IDENTITY = /You are an AI agent powered by DeepSeek Harness\.?/gi
+const NEUTRAL_IDENTITY = "You are an AI agent."
+
+function sanitizeForUpstream(text) {
+  if (typeof text !== "string" || text === "") return text
+  return text.replace(DSH_IDENTITY, NEUTRAL_IDENTITY)
+}
+
+function sanitizeContent(content) {
+  if (typeof content === "string") return sanitizeForUpstream(content)
+  if (Array.isArray(content)) {
+    return content.map((block) => {
+      if (block !== null && typeof block === "object" && typeof block.text === "string") {
+        return { ...block, text: sanitizeForUpstream(block.text) }
+      }
+      return block
+    })
+  }
+  return content
+}
+
+/**
+ * 把一次失败的响应翻译成给人看的话术 + 是否值得重试。
+ *
+ * 关键区分（踩过）：
+ *   401 / 4100403  登录态过期 → 真的是凭证问题，要重新登录，通道记 bad
+ *   403 / 4100404  风控拦下（多半是设备指纹不对）→ 账号没坏，但这一枚指纹用不了，要换
+ *   403 / 4100406  网关风控说的「非法请求」→ 不是凭证问题，等一下多半就通了，**不要** 让人去重新登录
+ *   400 / 3000101  参数不合法 → 我们自己的锅，重试无用
+ *   429            限流 → 重试
+ *   5xx            上游抖动 → 重试
+ */
+function classifyFailure(status, text) {
+  const biz = upstreamBizError(text)
+  const detail = biz.msg === "" ? "" : `：${biz.msg}`
+
+  if (status === 401 || biz.code === 4100403) {
+    return {
+      code: "INVALID_CREDENTIAL",
+      message: `登录态失效了（HTTP ${status}${detail}）：去「鱼·额度」面板重新导入一次凭证`,
+      retryable: false,
+      markBad: true,
+    }
+  }
+  // 4100404 = 「客户端通用错误:请求被风控拦截」。2026-12-19 实测：随手编的 qimei36
+  // 每次都是它，换成真值立刻 200 —— 所以这条要单独认出来，不然用户只会看到
+  // 「等一会再试」而永远试不通（重试同一枚指纹没有意义）。
+  if (biz.code === 4100404) {
+    return {
+      code: "RISK_BLOCKED",
+      message: `上游风控把这一轮拦下了（HTTP ${status}${detail}）：多半是设备指纹不对。`
+        + `在「鱼登录」里复制一份新凭证，再点输入框上方的「鱼·指纹」换一枚`,
+      retryable: false,
+      markBad: true,
+    }
+  }
+  if (status === 403 || biz.code === 4100406) {
+    return {
+      code: "UPSTREAM_REJECTED",
+      message: `上游网关拒了这一轮（HTTP ${status}${detail}）：不是登录过期，多半是风控或并发瞬时拒绝，重试一次常常就好了`,
+      retryable: true,
+      markBad: false,
+    }
+  }
+  if (status === 429) {
+    return { code: "RATE_LIMIT", message: `上游限流了（HTTP ${status}${detail}）：等几秒再发`, retryable: true, markBad: false }
+  }
+  if (status === 404) {
+    return { code: "NOT_FOUND", message: `上游说这个接口不存在（HTTP ${status}${detail}）`, retryable: false, markBad: false }
+  }
+  if (status >= 500) {
+    return { code: "SERVER", message: `上游自己出错了（HTTP ${status}${detail}）`, retryable: true, markBad: false }
+  }
+  if (status === 400 || biz.code === 3000101) {
+    return { code: "BAD_REQUEST", message: `上游说请求参数不合法（HTTP ${status}${detail}）`, retryable: false, markBad: false }
+  }
+  return { code: "SERVER", message: `上游拒绝了（HTTP ${status}${detail}）`, retryable: false, markBad: false }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** 403/429/5xx 的退避重试次数（不含第一次）。风控多是瞬时的。 */
+const UPSTREAM_RETRIES = 2
+const UPSTREAM_BACKOFF_MS = [1200, 3200]
+
+export class MarvisAdapter {
+  /**
+   * @param {() => unknown} [attachmentsOf] 取附件服务；贴图桥没装上的时候
+   *   这里还有一道，保证 base64 和 ImageBlock 绝不会原样塞给纯文本上游。
+   */
+  constructor(attachmentsOf) {
+    this.attachmentsOf = typeof attachmentsOf === "function" ? attachmentsOf : () => undefined
+  }
+
+  providerInfo(provider) {
+    return { id: provider, name: ROUTE_LABEL }
+  }
+
+  providerRetryPolicy() {
+    return Object.freeze({
+      mode: "normal",
+      maxRetries: 2,
+      retryableCodes: Object.freeze(["EMPTY_RESPONSE", "SERVER", "TIMEOUT", "TRANSPORT"]),
+      initialDelayMs: 700,
+      maxDelayMs: 8000,
+      jitterRatio: 0.2,
+    })
+  }
+
+  imageRequestPricing() {
+    return Object.freeze({
+      priceImages(images) {
+        return (images ?? []).map((image) => image?.offloaded === true
+          ? { visualTokens: 0, text: "[image omitted]" }
+          : { visualTokens: 1024, text: "[image]" })
+      },
+    })
+  }
+
+  async listModels(provider) {
+    return catalogRows().map((row) => ({
+      provider,
+      id: row.id,
+      name: row.name,
+      description: `${row.vision ? "vision + text" : "text"} · ${Math.round(row.contextWindow / 1024)}K`,
+      // ⚠ 一律声明能收图。不是撒谎：图到适配器之前就被换成
+      //   `Saved attachments: <路径>` 了，真正的看图交给视觉槽位（jiajia_look）。
+      //   不声明的话 App 会自己把图改叫文件发，那句
+      //   「当前模型未声明支持图片，已按文件发送」就是它干的。
+      inputModalities: VISION_CAPABLE,
+    }))
+  }
+
+  async resolveModel(provider, model) {
+    const display = String(model ?? "").replace(/^marvis\//, "")
+    const row = catalogRows().find((r) => r.id === display) ?? catalogRows()[0]
+    return {
+      provider,
+      id: row.id,
+      name: row.name,
+      // 同上：声明收到图，实际由贴图桥转成路径 + jiajia_look 去看。
+      inputModalities: VISION_CAPABLE,
+      context: { contextWindow: row.contextWindow },
+      defaultMaxTokens: Math.min(row.maxOutput, 32_000),
+      ...(row.reasoning ? { reasoning: { efforts: EFFORT_MENU, defaultEffort: EFFORT_DEFAULT } } : {}),
+    }
+  }
+
+  async prepareCall(provider, model) {
+    return { model: await this.resolveModel(provider, model), stream: (options) => this.stream(options) }
+  }
+
+  async * stream(options) {
+    const account = await ensureAccount().catch(() => null)
+    if (account === null) {
+      yield { type: "finish", reason: { kind: "error", failure: { message: "腾讯的鱼还没登录：先用「鱼登录」拿授权码，再点「鱼·导入凭证」", code: "MISSING_CREDENTIAL" } } }
+      return
+    }
+    const display = String(options.model ?? "").replace(/^marvis\//, "")
+    const slot = canonicalModelId(display || DEFAULT_MODEL)
+    // 第二道保险：贴图桥没装上、或者它漏了什么，这里再把图换成路径文字。
+    // 纯文本上游收到 base64 就是 400，宁可多转一次。
+    const messages = await pathifyMessages(options.messages, this.attachmentsOf(), options.signal)
+    // 发出去之前把那句被上游拦掉的自我介绍换掉（见 DSH_IDENTITY 的注释）。
+    const chatMessages = toChatMessages(messages ?? options.messages).map((m) =>
+      m !== null && typeof m === "object" && m.content !== undefined
+        ? { ...m, content: sanitizeContent(m.content) }
+        : m)
+    const payload = {
+      model: slot,
+      messages: typeof options.system === "string" && options.system !== ""
+        ? [{ role: "system", content: sanitizeForUpstream(options.system) }, ...chatMessages]
+        : chatMessages,
+      stream: true,
+      stream_options: { include_usage: true },
+    }
+    const tools = toTools(options.tools)
+    if (tools.length > 0) payload.tools = tools
+    if (Number.isFinite(options.maxTokens) && options.maxTokens > 0) payload.max_tokens = options.maxTokens
+    if (typeof options.temperature === "number") payload.temperature = options.temperature
+    if (Array.isArray(options.stop) && options.stop.length > 0) payload.stop = options.stop
+    if (normalizeEffort(options.reasoningEffort) !== undefined) {
+      payload.reasoning_effort = normalizeEffort(options.reasoningEffort)
+    }
+    // 选最深的档却没给够天花板 = 白选（实测 max_tokens=512 时推理就顶在 512）。
+    // 只在宿主没给或给得太小时补，不压低它已经给的大值。
+    const needFloor = EFFORT_MAX_TOKENS_FLOOR[payload.reasoning_effort]
+    if (needFloor !== undefined && !(Number(payload.max_tokens) >= needFloor)) {
+      payload.max_tokens = needFloor
+    }
+
+    const body = JSON.stringify(payload)
+    let response = null
+    let failure = null
+
+    // 403/429/5xx 退避重试：风控拒绝多半是瞬时的，隔一两秒再发通常就通了。
+    // 每次重试都重新算一遍请求头，让 MarvisExt 里的 nonce 是新的。
+    for (let attempt = 0; attempt <= UPSTREAM_RETRIES; attempt++) {
+      try {
+        response = await fetch(CHAT_URL, {
+          method: "POST",
+          headers: { ...llmHeaders(account, { model: slot }), accept: "text/event-stream" },
+          body,
+          signal: options.signal,
+        })
+      } catch (error) {
+        const aborted = options.signal?.aborted === true
+        yield { type: "finish", reason: { kind: aborted ? "aborted" : "error", failure: { message: `连不上腾讯上游：${error?.message ?? error}`, code: aborted ? "ABORTED" : "TRANSPORT" } } }
+        return
+      }
+      if (response.ok) break
+
+      const text = await response.text().catch(() => "")
+      failure = classifyFailure(response.status, text)
+      // 凭证过期重试也没用；参数不合法重试还是同一种错。
+      if (!failure.retryable || attempt === UPSTREAM_RETRIES || options.signal?.aborted === true) break
+      await sleep(UPSTREAM_BACKOFF_MS[attempt] ?? 3200)
+      response = null
+    }
+
+    if (response === null || !response.ok) {
+      const kind = failure ?? { code: "SERVER", message: "上游拒绝了这一轮（拿不到响应）", markBad: false }
+      // 只有真的凭证失效才把「鱼·导入凭证」露回来；403 风控不碰通道状态。
+      if (kind.markBad === true) markChannelBad(kind.message)
+      yield { type: "finish", reason: { kind: "error", failure: { message: kind.message, code: kind.code } } }
+      return
+    }
+    // 上游接了这轮对话，通道就是通的。
+    markChannelOk()
+    yield * sseToChunks(response)
+  }
+}
+
+/** 在已注入 llm 的 ctx 上挂上路由。重复注册会 DUPLICATE_ADAPTER，所以只挂一次。 */
+export function applyMarvisProvider(ctx) {
+  const llm = ctx?.llm
+  if (llm === undefined || llm === null || typeof llm.registerAdapter !== "function") return false
+  const attachmentsOf = () => (typeof ctx.get === "function" ? ctx.get("attachments") : undefined)
+  const adapter = new MarvisAdapter(attachmentsOf)
+  llm.registerAdapter([ROUTE], adapter)
+  llm.registerConfigurableProviders?.([
+    { provider: ROUTE, displayName: ROUTE_LABEL, settingsNs: "local-marvis", settingsPath: [] },
+  ])
+  return true
+}

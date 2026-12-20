@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 9 及以下往公共 Pictures 目录写文件要这个；10+ 走 MediaStore 不需要。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- Android 11+ 有包可见性限制：不写这一段，getLaunchIntentForPackage 对未声明的包
+         一律返回 null，跳回 DSH Go 就会静默失效。queries 不是权限，不会多出任何权限。
+
+         DSH Go 有两个包名，两个都要声明：共存版（改过包名重新签的）和原版。
+         少写一个，那个版本就会被当成"没装"，打开时直接跳过。 -->
+    <queries>
+        <package android:name="io.github.jiajiafish1.dsh_app" />
+        <package android:name="io.github.ccch1mneyyy.dsh_app" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="鱼登录"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="鱼登录"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

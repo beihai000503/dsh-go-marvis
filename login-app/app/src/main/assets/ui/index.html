@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#2563eb">
+<title>模型账号</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="is-out">
+
+<!-- 下拉刷新：藏在页面顶上，往下拉才露出来 -->
+<div class="ptr" id="ptr">
+  <div class="ptr-icon" id="ptrIcon">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <path d="M12 4.5a7.5 7.5 0 1 1-7.07 5" fill="none" stroke="currentColor"
+            stroke-width="2.1" stroke-linecap="round"/>
+      <path d="M4.2 4.9 L4.6 9.8 L9.4 9.1" fill="none" stroke="currentColor"
+            stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+  <span class="ptr-text" id="ptrText">下拉刷新</span>
+</div>
+
+<div class="page">
+
+  <!-- ===== 顶部 ===== -->
+  <header class="hero">
+    <div class="hero-row">
+      <img class="brand" src="logo-deepseek.svg" alt="DeepSeek">
+      <span class="state" id="pill">没登录</span>
+    </div>
+    <div class="hero-sub">模型账号 · 登录一次，DSH Go 就能用</div>
+    <div class="hero-line" id="heroLine">还没登录，点下面的按钮就行</div>
+  </header>
+
+  <!-- ===== 主体 ===== -->
+  <main class="body">
+
+    <!-- 账号卡 -->
+    <section class="card account" id="accountCard">
+      <div class="acc-main">
+        <div class="avatar" id="avatar">?</div>
+        <div class="acc-info">
+          <div class="acc-name" id="accName">还没登录</div>
+          <div class="acc-sub" id="accSub">登完这里会显示你的名字</div>
+        </div>
+      </div>
+
+      <div class="acc-foot">
+        <div class="kv">
+          <span class="k">登录用的</span>
+          <span class="v" id="kvType">—</span>
+        </div>
+        <div class="kv">
+          <span class="k">账号编号</span>
+          <span class="v mono" id="kvOpenid">—</span>
+        </div>
+        <div class="kv">
+          <span class="k">有效到</span>
+          <span class="v" id="kvExpire">—</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 额度卡 -->
+    <section class="card quota" id="quotaCard">
+      <div class="quota-head">
+        <span class="quota-title">还能用多少</span>
+        <button class="mini" id="btnRefresh" type="button">查一下</button>
+      </div>
+      <div class="quota-num" id="quotaNum">—</div>
+      <div class="bar"><i id="quotaBar"></i></div>
+      <div class="quota-foot" id="quotaFoot">登录后会自动查一次</div>
+      <div class="quota-extra" id="quotaExtra"></div>
+    </section>
+
+    <!-- 设备指纹卡 -->
+    <section class="card device" id="deviceCard">
+      <div class="quota-head">
+        <span class="quota-title">设备指纹</span>
+        <button class="mini" id="btnQAuto" type="button">自动找</button>
+      </div>
+      <div class="dev-value mono" id="devValue">还没填</div>
+      <div class="dev-note" id="devNote">
+        新协议除了账号，还要一枚 36 位的设备指纹。不填也行 —— DSH Go 里有包里自带的一份。
+      </div>
+      <input class="dev-input mono" id="devInput" type="text" inputmode="latin"
+             autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="贴 36 位，或者点下面的「从剪贴板取」">
+      <div class="dev-btns">
+        <button class="btn btn-ghost dev-btn" id="btnQSave" type="button">存下</button>
+        <button class="btn btn-ghost dev-btn" id="btnQPaste" type="button">从剪贴板取</button>
+        <button class="btn btn-ghost dev-btn" id="btnQClear" type="button">清掉</button>
+      </div>
+    </section>
+
+    <!-- 复制提示 -->
+    <section class="card copied" id="copiedCard">
+      <div class="copied-icon">✓</div>
+      <div class="copied-text">
+        <strong>弄好了</strong>
+        <span>已经复制好了。回 DSH Go 粘贴一下就能用</span>
+      </div>
+    </section>
+
+    <!-- 主按钮 -->
+    <section class="actions" id="loginActions">
+      <button class="btn btn-qq" id="btnQQ" type="button">
+        <span class="btn-ico">Q</span>
+        <span class="btn-txt">用 QQ 登录</span>
+      </button>
+      <button class="btn btn-wx" id="btnWX" type="button">
+        <span class="btn-ico">微</span>
+        <span class="btn-txt">用微信登录</span>
+      </button>
+    </section>
+
+    <!-- 已登录后的操作 -->
+    <section class="actions second" id="manageActions">
+      <button class="btn btn-ghost" id="btnCopy" type="button">再复制一次</button>
+      <button class="btn btn-primary" id="btnDsh" type="button">去 DSH Go</button>
+      <p class="dsh-hint" id="dshHint"></p>
+      <div class="dsh-switch" id="dshSwitch">
+        <span class="dsh-switch-label">打开哪个</span>
+        <div class="dsh-picks">
+          <button class="dsh-pick" type="button" data-pkg="io.github.jiajiafish1.dsh_app">共存版</button>
+          <button class="dsh-pick" type="button" data-pkg="io.github.ccch1mneyyy.dsh_app">原版</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 步骤说明 -->
+    <section class="card steps" id="stepsCard">
+      <div class="steps-title">怎么用？照着做就行</div>
+      <ol class="step-list">
+        <li>
+          <span class="step-n">1</span>
+          <span class="step-t">点上面「用 QQ 登录」或者「用微信登录」</span>
+        </li>
+        <li>
+          <span class="step-n">2</span>
+          <span class="step-t">屏幕上会出现一个二维码。拿另一台手机扫它——自己的手机扫不了自己的屏幕。只有一台手机的话，就点底下的「存二维码」，存进相册，再用微信「扫一扫 → 从相册挑」</span>
+        </li>
+        <li>
+          <span class="step-n">3</span>
+          <span class="step-t">扫完在手机上点一下确认，会自动回到这一页。看到绿色的「弄好了」就成了</span>
+        </li>
+        <li>
+          <span class="step-n">4</span>
+          <span class="step-t">回 DSH Go 粘贴一下。以后想换个账号，回来这里重新登一次就行</span>
+        </li>
+      </ol>
+    </section>
+
+    <!-- 详细信息 -->
+    <section class="card detail" id="detailCard">
+      <div class="detail-row">
+        <span>这台手机的编号</span>
+        <span class="mono" id="kvGuid">—</span>
+      </div>
+    </section>
+
+    <p class="fineprint">
+      这些信息只存在你这台手机上，不会发到别的地方。
+    </p>
+
+    <button class="btn btn-danger" id="btnReset" type="button">清空，重新登一次</button>
+
+    <div class="bottom-gap"></div>
+  </main>
+</div>
+
+<!-- 全局提示 -->
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

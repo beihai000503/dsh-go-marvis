@@ -1,0 +1,88 @@
+{
+  "name": "local-marvis",
+  "version": "0.8.4",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "description": "腾讯的鱼（Marvis）——手机端登录 + 对话 provider + Web 后台（2026-12 新协议；指纹可由登录 App 送来）",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "files": [
+    "cordis.patch.yml",
+    "client.js",
+    "lib"
+  ],
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.4.0-0"
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "腾讯的鱼",
+      "en": "Marvis"
+    },
+    "icon": "featured",
+    "wants": [
+      "clipboard"
+    ],
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "import-code",
+          "label": {
+            "zh": "鱼·导入凭证",
+            "en": "Fish code"
+          },
+          "icon": "qq"
+        },
+        {
+          "id": "quota",
+          "label": {
+            "zh": "鱼·额度",
+            "en": "Fish quota"
+          },
+          "icon": "wallet"
+        },
+        {
+          "id": "fingerprint",
+          "label": {
+            "zh": "鱼·指纹",
+            "en": "Fish id"
+          },
+          "icon": "paste"
+        }
+      ],
+      "panels": [
+        {
+          "id": "fish",
+          "title": {
+            "zh": "腾讯的鱼",
+            "en": "Marvis"
+          },
+          "icon": "featured",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
+        }
+      ]
+    }
+  }
+}

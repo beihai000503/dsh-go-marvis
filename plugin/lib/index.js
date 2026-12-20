@@ -1,0 +1,651 @@
+// 插件入口：清单里声明的东西都在这里接上。
+//
+// ⚠ 这是**移植版**：本目录的鱼（marvis）是从
+//   电脑端那份 provider 抽出来、改成能在手机里独立跑的。协议层（头、签名、SSE、
+//   失败分类）两边一致，改动集中在「没有本地代理」和「图怎么给」这两处。
+//   改协议/指纹/请求组装，**先改正主再同步过来**，不然桌面和手机会各长各的。
+//
+// 五件事：
+//   ① 登录 —— 手机上的「鱼登录」App 抓到授权码后把凭证写进剪贴板，点「鱼·导入凭证」存下来。
+//   ② provider —— 把腾讯的鱼注册成 DSH 的一条路由（marvis），跟内置模型并排出现在选模型里。
+//   ③ 网页面板 —— client.js 那个管理页面的本机接口。
+//   ④ 通道健康 —— 通道好用就把「鱼·导入凭证」收起来，失效再露回来（见 channel.js）。
+//   ⑤ 看图 —— 主模型是纯文本的，图走视觉槽位换成文字（见 vision.js / vision-bridge.js）。
+
+import { models } from "./marvis/consts.js"
+import { qimei36Info, setQimei36 } from "./marvis/fingerprint.js"
+import {
+  ensureAccount,
+  exchangeCode,
+  fetchProfile,
+  fetchWallet,
+  listAccounts,
+  readAccount,
+  saveAccount,
+  setActiveAccount,
+  signOut,
+} from "./marvis/auth.js"
+import {
+  getChannel,
+  markChannelBad,
+  markChannelOk,
+  onChannelChange,
+  probeChannel,
+} from "./marvis/channel.js"
+import { applyDefaultModel } from "./default-model.js"
+import { importActionListed, setImportActionVisible } from "./manifest-actions.js"
+import { applyMarvisProvider } from "./provider.js"
+import { analyzeImages, latestAttachments, VISION_LABEL } from "./vision.js"
+import { installVisionBridge, installVisionPrompt, readImageDenyReason, routeAcceptsImage } from "./vision-bridge.js"
+import { installWebApi } from "./webapi.js"
+
+export const name = "local-marvis"
+
+const LOGIN_MARK = "marvis-login"
+
+function zh(event) {
+  return !String(event?.locale ?? "").startsWith("en")
+}
+
+function fmt(n) {
+  return Number.isFinite(Number(n)) ? Number(n).toLocaleString("en-US") : "0"
+}
+
+/** 从一段文字里挑出 36 位 hex（剪贴板里可能裹着 JSON 外壳或一堆说明）。 */
+function findQimeiIn(text) {
+  const m = String(text ?? "").match(/(?:^|[^0-9a-f])[0-9a-f]{36}(?![0-9a-f])/i)
+  if (m === null) return ""
+  return m[0].replace(/[^0-9a-f]/gi, "").toLowerCase()
+}
+
+/**
+ * 从剪贴板文本里认出登录信息。三种形态都收：鱼登录写的 JSON、回调 URL、裸 code。
+ *
+ * 注意新版「鱼登录」是在 App 里就把 code 换成 token 的（code 一次性，
+ * 现场换掉才不会再撞「已被消费」），所以 JSON 里可能直接带 access_token。
+ * 带 token 就直接存，别再拿 code 去换一遍。
+ *
+ * 0.8.4 起 JSON 里还可能带 `qimei36`（设备指纹）。那是给上游过风控用的，
+ * 跟账号无关 —— 所以裸 36 hex 也单独认一条：只更新指纹，不碰账号。
+ */
+function parseClipboard(text) {
+  const s = String(text ?? "").trim()
+  if (s === "") return null
+
+  // ⓪ 只有一枚指纹：36 hex
+  if (/^[0-9a-f]{36}$/i.test(s)) return { qimei: s.toLowerCase() }
+
+  // ① 鱼登录 App 写的 JSON
+  if (s.startsWith("{")) {
+    try {
+      const j = JSON.parse(s)
+      if (j?.kind === LOGIN_MARK) {
+        const qimei = /^[0-9a-f]{36}$/i.test(String(j.qimei36 ?? "").trim())
+          ? String(j.qimei36).trim().toLowerCase()
+          : ""
+        const lt = String(j.login_type ?? "QC").toUpperCase().startsWith("W") ? "WX" : "QC"
+        const token = typeof j.access_token === "string" ? j.access_token : ""
+        const openid = typeof j.openid === "string" ? j.openid : ""
+        if (token !== "" && openid !== "") {
+          // APK 已经换好了，直接用
+          const exp = Number(j.expires_at ?? 0) || 0
+          return {
+            qimei,
+            direct: {
+              openid,
+              accessToken: token,
+              refreshToken: typeof j.refresh_token === "string" ? j.refresh_token : "",
+              guid: String(j.guid ?? ""),
+              loginType: lt,
+              // 时间戳没给就按登录方式兜底：微信 2 小时、QQ 30 天
+              expiresAt: exp > 0 ? exp : Date.now() + (lt === "WX" ? 2 * 3600_000 : 30 * 86400_000),
+              nickname: typeof j.nickname === "string" ? j.nickname : "",
+              avatar: "",
+            },
+          }
+        }
+        if (typeof j.code === "string" && j.code !== "") {
+          return {
+            qimei,
+            code: j.code,
+            loginType: lt,
+            state: j.state === undefined || j.state === null ? "" : String(j.state),
+            guid: String(j.guid ?? ""),
+          }
+        }
+        // 只给了指纹（没换 token 的旧包，或者用户单贴了一枚）
+        if (qimei !== "") return { qimei }
+      }
+    } catch {
+      /* 不是 JSON，往下 */
+    }
+  }
+
+  // ② 回调 URL
+  try {
+    const u = new URL(s)
+    const code = u.searchParams.get("code")
+    if (code) {
+      const lt = String(u.searchParams.get("login_type") ?? "QC")
+      return {
+        code,
+        loginType: lt.toUpperCase().startsWith("W") ? "WX" : "QC",
+        state: String(u.searchParams.get("state") ?? ""),
+        guid: "",
+      }
+    }
+  } catch {
+    /* 不是 URL */
+  }
+
+  // ③ 裸 code
+  if (/^[A-Za-z0-9_-]{8,}$/.test(s)) return { code: s, loginType: "QC", state: "", guid: "" }
+  return null
+}
+
+function accountLine() {
+  const account = readAccount()
+  if (account === null) return "未登录"
+  const who = account.nickname !== "" ? account.nickname : `${account.openid.slice(0, 6)}…`
+  const kind = account.loginType === "2" ? "微信" : "QQ"
+  return `${kind}·${who}`
+}
+
+/** 账号列表行：昵称 + 平台 · 剩余时间；当前那个打勾，其它可点切换。 */
+function accountRows(isZh) {
+  const rows = listAccounts()
+  return rows.map((a) => {
+    const mins = a.expiresAt > 0 ? Math.round((a.expiresAt - Date.now()) / 60_000) : null
+    const left =
+      mins === null
+        ? ""
+        : mins <= 0
+          ? (isZh ? "已过期" : "expired")
+          : `${mins} ${isZh ? "分钟" : "min"}`
+    const meta = [a.loginType === "2" ? (isZh ? "微信" : "WeChat") : "QQ", left].filter(Boolean).join(" · ")
+    const row = {
+      title: `${a.nickname || `${a.openid.slice(0, 6)}…`}${a.active ? (isZh ? "  ✓" : "  ✓") : ""}`,
+      subtitle: meta,
+      icon: a.active ? "check" : "account",
+    }
+    if (!a.active) row.action = { id: "switch", args: { openid: a.openid } }
+    return row
+  })
+}
+
+/** 通道状态翻成人话。 */
+function channelText(isZh) {
+  const c = getChannel()
+  if (c.state === "ok") return isZh ? "通道正常" : "Channel OK"
+  if (c.state === "bad") return isZh ? `通道失效：${c.reason || "凭证不可用"}` : `Channel down: ${c.reason || "credentials rejected"}`
+  if (c.state === "need-login") return isZh ? "通道未登录" : "Not signed in"
+  return isZh ? "通道未检测" : "Channel unchecked"
+}
+
+/**
+ * 设备指纹现在用的是哪一份、打哪来的。
+ *
+ * 为什么要露在面板上：403 的时候「是本子里的号不对，还是指纹不对」是第一个要分清的，
+ * 而指纹文件在 App 私有目录里，手机上没别的办法看。
+ */
+function deviceText(isZh) {
+  const info = qimei36Info()
+  const short = `${info.value.slice(0, 6)}…${info.value.slice(-4)}`
+  const from = {
+    env: isZh ? "环境变量" : "env",
+    user: isZh ? "鱼登录送来的" : "from the login app",
+    bundled: isZh ? "包里自带" : "bundled",
+    generated: isZh ? "本机生成（不可靠）" : "generated locally (unreliable)",
+    disk: isZh ? "盘上原样" : "on disk",
+  }[info.source] ?? info.source
+  return isZh ? `设备指纹 ${short} · ${from}` : `Device id ${short} · ${from}`
+}
+
+export function apply(ctx) {
+  // ── 路由：腾讯的鱼 ───────────────────────────────────────────
+  ctx.inject(["llm"], (ctx) => {
+    applyMarvisProvider(ctx)
+  })
+
+  // ── 贴图桥：纯文本模型也能"收到"图片 ────────────────────────
+  //  App 那句「当前模型未声明支持图片，已按文件发送」就是这一关拦的：
+  //  resolveModelInfo 里没有 'image'，它就把图改叫文件发。
+  //  这层给自己这条路由**补上** 'image'（不是摘掉——摘掉等于说"连图都不认识"），
+  //  再把图片块换成 `Saved attachments: <本机路径>`，模型拿路径来调 jiajia_look。
+  //
+  //  ⚠ 必须挂在 inject(['llm']) 里面：套壳要拿 ctx.llm，顶层这会儿还没有。
+  try {
+    ctx.inject(["llm"], (llmCtx) => {
+      const disposeVisionBridge = installVisionBridge(llmCtx)
+      if (typeof disposeVisionBridge === "function" && typeof ctx.effect === "function") {
+        ctx.effect(() => disposeVisionBridge)
+      }
+    })
+  } catch (error) {
+    console.error("[local-marvis] 贴图桥装上失败：", String(error?.message ?? error))
+  }
+
+  // 系统提示里那段规矩：见到 `Saved attachments: <路径>` 就调 jiajia_look。
+  // systemPrompt 是独立服务，用 inject 挂——没这服务的宿主上整包也别跟着起不来。
+  try {
+    ctx.inject(["systemPrompt"], (spCtx) => {
+      const dispose = installVisionPrompt(spCtx)
+      if (typeof ctx.effect === "function") ctx.effect(() => dispose)
+    })
+  } catch (error) {
+    console.error("[local-marvis] 看图提示词挂上失败：", String(error?.message ?? error))
+  }
+
+  // ── 工具：jiajia_look（把图交给视觉模型，只把文字拿回来）─────
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["tools"], (toolCtx) => {
+      const tools = toolCtx?.tools
+      if (tools === undefined || tools === null || typeof tools.register !== "function") return
+      // 这个 ctx 只声明了 tools，直接读 toolCtx.llm 会抛
+      // `cannot get property "llm" without inject`。
+      // 要用 llm 一律走 get()：未挂载时返回 undefined，不抛。
+      const llmOf = () => (typeof toolCtx.get === "function" ? toolCtx.get("llm") : undefined)
+      const okSchema = {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          ok: { type: "boolean" },
+          text: { type: "string" },
+          count: { type: "integer" },
+        },
+        required: ["ok", "text"],
+      }
+      const textRender = (_args, value) => [{ type: "text", text: String(value?.text ?? "") }]
+      try {
+        const register = () =>
+          tools.register({
+            name: "jiajia_look",
+            description:
+              "让佳佳亲眼看图。当前主模型是纯文本的，read_image 用不了，所以看图必须走这个工具：把图发给视觉模型（HY-Vision），只把文字描述拿回来。图片路径写在 image 里，要看好几张就用 images 一次给全（同一次请求，能对照着说）。也可以直接写 recent / latest 表示「最近发来的那张」。想细看某处就用 question 问，比如「这块报错写的什么」「这两张差在哪」。",
+            parameters: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                image: {
+                  type: "string",
+                  description: "图片路径；写好几张时用换行或逗号隔开也可以。或写 recent / latest 取最近一张发来的图；留空也按最近一张算",
+                },
+                images: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "要一次看多张就填这里，每一项一个图片路径",
+                },
+                question: {
+                  type: "string",
+                  description: "想问这些图的什么；不写就整体描述（是什么、有什么字、结构什么样）",
+                },
+                maxTokens: {
+                  type: "integer",
+                  description: "最多要多少字的描述，默认 2000，上限 8000",
+                },
+              },
+              required: [],
+            },
+            output: { schema: okSchema, render: textRender },
+            execute: async (args) => {
+              try {
+                // 三种给法合流：images 数组、image 里的多行/逗号串、单个路径
+                const raw = []
+                if (Array.isArray(args?.images)) raw.push(...args.images.map((s) => String(s ?? "").trim()))
+                const single = String(args?.image ?? "").trim()
+                if (single !== "") raw.push(...single.split(/[\r\n,;，；]+/).map((s) => s.trim()))
+                let targets = raw.filter((s) => s !== "")
+
+                const isRecent = (s) => /^(recent|latest|last|最近的|最近)$/i.test(s)
+                const wantsRecent = targets.length === 0 || targets.every(isRecent)
+                if (wantsRecent) {
+                  const list = latestAttachments(8)
+                  if (list.length === 0) {
+                    return { ok: false, text: "最近没有图。先发一张给佳佳，或者把图片路径给我。", count: 0 }
+                  }
+                  targets = [list[0].path]
+                } else {
+                  targets = targets.filter((s) => !isRecent(s))
+                }
+
+                const r = await analyzeImages({
+                  account: readAccount(),
+                  filePaths: targets,
+                  question: String(args?.question ?? ""),
+                  maxTokens: Number(args?.maxTokens) || 2000,
+                })
+                if (r.ok !== true) return { ok: false, text: `没看成：${r.reason}`, count: 0 }
+                const howMany = targets.length > 1 ? `，${targets.length} 张` : ""
+                const head = `（${r.model || VISION_LABEL} 看的${howMany}，${(r.bytes / 1024).toFixed(0)}KB，用了 ${(r.ms / 1000).toFixed(1)} 秒）\n\n`
+                return { ok: true, text: head + r.text, count: targets.length }
+              } catch (error) {
+                return { ok: false, text: `看图出错了：${String(error?.message ?? error)}`, count: 0 }
+              }
+            },
+          })
+        // ⚠ ctx.effect(execute) 会**立刻调用** execute，并把它返回的东西当清理函数。
+        //   写成 ctx.effect(() => register) 的话返回的是 register 本身，
+        //   被当成 disposer 收起来 —— register 一次都不会执行，工具永远不出现。
+        //   register 是 () => tools.register(...)，返回的正好是 disposer，直接交给 effect。
+        if (typeof ctx.effect === "function") ctx.effect(register)
+        else register()
+      } catch (error) {
+        console.error("[local-marvis] jiajia_look 注册失败：", String(error?.message ?? error))
+      }
+
+      // read_image 在纯文本路由上是死路，报错还长得让人想骂——
+      // 直接在 pre-execute 挡掉，把模型赶到 jiajia_look 去。
+      try {
+        if (typeof toolCtx.on === "function") {
+          const install = () =>
+            toolCtx.on("tools/pre-execute", async (exec, next) => {
+              if (exec?.name !== "read_image") return next()
+              if (await routeAcceptsImage(llmOf(), exec?.agent, exec?.signal)) return next()
+              const filePath =
+                exec?.arguments !== null && typeof exec?.arguments === "object" && typeof exec.arguments.file_path === "string"
+                  ? exec.arguments.file_path
+                  : ""
+              return { kind: "deny", reason: readImageDenyReason(filePath) }
+            })
+          if (typeof ctx.effect === "function") ctx.effect(install)
+          else install()
+        }
+      } catch {
+        /* 挡不上也不影响 jiajia_look */
+      }
+    })
+  }
+
+  // ── Web 后台的本机接口（网页版那个管理页面用）────────────────
+  installWebApi(ctx)
+
+  // ── 新对话默认走鱼 ──────────────────────────────────────────
+  // 用 App 自带的 agentDefaultModel 服务写，跟设置页走同一条路（profile 锁 + configEditor），
+  // 比自己去拼 cordis.patch.yml 安全。只在通道好用、且没设过的时候动一次。
+  ctx.inject(["agentDefaultModel"], (ctx) => {
+    void applyDefaultModel(ctx).catch(() => null)
+    // 通道刚从不通变通（比如刚登录完），补一次
+    const tryLater = () => {
+      void applyDefaultModel(ctx).catch(() => null)
+    }
+    if (typeof ctx.effect === "function") ctx.effect(() => onChannelChange(tryLater))
+    else onChannelChange(tryLater)
+  })
+
+  // ── 原生界面：胶囊 + 面板 ────────────────────────────────────
+  ctx.inject(["dshGo"], (ctx) => {
+    /** 导入凭证的处理函数。通道好用的时候它会被撤掉，胶囊也就跟着藏起来。 */
+    const onImport = (scope, event) => {
+      const isZh = zh(event)
+      const parsed = parseClipboard(scope.clipboard)
+      if (parsed === null) {
+        return { toast: isZh ? "剪贴板里没有授权码" : "No auth code on the clipboard" }
+      }
+      // 指纹先落地：它跟账号无关，账号那次失败了指纹也该留下
+      if (parsed.qimei !== undefined && parsed.qimei !== "") setQimei36(parsed.qimei)
+      if (parsed.direct === undefined && parsed.code === undefined) {
+        // 剪贴板里只有一枚指纹
+        return {
+          toast: isZh ? "设备指纹记下了，账号还是原来那个" : "Device id saved",
+          copy: parsed.qimei,
+        }
+      }
+      if (parsed.guid === "") {
+        // 凭证是绑设备 guid 发的：没有 guid 后面所有业务接口都会 -109，存下来也用不了。
+        return {
+          toast: isZh
+            ? "缺设备 guid：请用「鱼登录」App 走一遍，别只粘链接"
+            : "Missing device guid: use the Marvis Login app",
+        }
+      }
+      return {
+        pending: { label: isZh ? "正在登录" : "Signing in", timeoutMs: 60_000 },
+        result: async (signal) => {
+          try {
+            // APK 已经换好 token 了：直接存，别再拿 code 换（code 一次性，重复换必然失败）
+            let account
+            if (parsed.direct !== undefined) {
+              account = saveAccount(parsed.direct)
+            } else {
+              account = await exchangeCode(parsed.code, parsed.loginType, parsed.guid, parsed.state)
+            }
+            signal?.throwIfAborted?.()
+            if (account.nickname === "") await fetchProfile(account).catch(() => null)
+            signal?.throwIfAborted?.()
+            // 存好了先当通道是通的；真查一遍更有把握，查不动也先算通（别让用户以为没登上）
+            markChannelOk()
+            void probeChannel().then(() => syncImport())
+            return {
+              toast: isZh ? `登录成功：${accountLine()}` : `Signed in: ${accountLine()}`,
+              copy: accountLine(),
+            }
+          } catch (error) {
+            return { toast: `${error?.message ?? error}`.slice(0, 40) }
+          }
+        },
+      }
+    }
+
+    let disposeImport = null
+    let alignTimer = null
+    const registerImport = () => {
+      if (disposeImport !== null) return
+      try {
+        disposeImport = ctx.dshGo.on("import-code", onImport) ?? null
+      } catch {
+        disposeImport = null
+      }
+    }
+    const unregisterImport = () => {
+      if (disposeImport === null) return
+      try {
+        disposeImport()
+      } catch {
+        /* 已经没了 */
+      }
+      disposeImport = null
+    }
+
+    /**
+     * 按通道状态摆好「鱼·导入凭证」。
+     *
+     * 桥接是按 `mtime:size` 读清单的，而且扫出来的结果有 2 秒缓存
+     * （`native/core.js` 的 `SCAN_MAX_AGE_MS`）。只改文件、不动注册表，桥接
+     * 不会广播，App 那边就不会重新拉清单。所以「写文件」和「动注册表」这两步
+     * 得错开：先写文件，2.2 秒后再动 handler 当那个触发器——那时缓存已经过期，
+     * 一次扫就同时拿到新清单和新的注册表版本。
+     *
+     * 顺序反了会很难看：先撤 handler 再写文件的话，那一次扫读到的是旧清单，
+     * 胶囊会先「置灰」而不是消失；先占 handler 再写文件则会因为清单还没声明它，
+     * 被记一条 `undeclared` 警告。
+     *
+     * 启动那一次不用等——首次扫没有缓存，怎么都是读新文件。
+     */
+    function syncImport(immediate) {
+      const visible = getChannel().state !== "ok"
+      const written = setImportActionVisible(visible)
+      if (written === false) {
+        // 清单改不动，只能退回「撤 handler → 胶囊置灰」这条路
+        if (visible) registerImport()
+        else unregisterImport()
+        return { visible, written, listed: importActionListed() }
+      }
+      const align = () => {
+        if (visible) registerImport()
+        else unregisterImport()
+      }
+      // 放回来可以立刻生效：万一桥接这一瞬扫到「清单有了、handler 还没到」，
+      // 最多是胶囊先置灰一下，不会被记警告。
+      if (immediate || visible) {
+        align()
+      } else {
+        clearTimeout(alignTimer)
+        alignTimer = setTimeout(align, 2200)
+        alignTimer?.unref?.()
+      }
+      return { visible, written, listed: importActionListed() }
+    }
+
+    registerImport()
+    syncImport(true)
+
+    // 通道状态一变就同步一次（登录、失效、续期都会推过来）
+    const listen = () => onChannelChange(() => syncImport())
+    if (typeof ctx.effect === "function") ctx.effect(listen)
+    else listen()
+
+    // 启动时探一次：别的设备可能已经把号踢了
+    void probeChannel().then(() => syncImport())
+
+    // 「鱼·额度」——直接跳到管理面板（网页后台那套桥接还不认，只能走原生面板）
+    ctx.dshGo.on("quota", () => ({ open: "panel:fish" }))
+
+    /**
+     * 「鱼·指纹」——换一枚设备指纹。
+     *
+     * 单独一枚胶囊、而且**一直摆着**（不跟通道状态走），因为剪贴板只有
+     * `composer.actions` 读得到，而面板那条路读不到 —— 见 docs__plugins__slots.md
+     * 的 wants 表。指纹错的时候通道会记 bad，可是用户手上要是有新的一枚，
+     * 想主动换，也得有个地方能点。
+     */
+    ctx.dshGo.on("fingerprint", (scope, event) => {
+      const isZh = zh(event)
+      const hit = findQimeiIn(scope?.clipboard)
+      if (hit === "") {
+        return {
+          toast: isZh
+            ? "剪贴板里没有 36 位的设备指纹：先在「鱼登录」复制一份凭证过来"
+            : "No 36-hex device id on the clipboard",
+        }
+      }
+      const value = setQimei36(hit)
+      if (value === null) return { toast: isZh ? "那串不像设备指纹" : "Not a device id" }
+      // 换完当通道是通的，再真探一次（探不动也别吓人）
+      markChannelOk()
+      void probeChannel().then(() => syncImport())
+      syncImport()
+      return {
+        toast: isZh ? `指纹换成 ${value.slice(0, 6)}…${value.slice(-4)}` : "Device id updated",
+        copy: value,
+      }
+    })
+
+    ctx.dshGo.panel("fish", {
+      view: (scope, caps) => {
+        const isZh = !String(caps?.locale ?? "").startsWith("en")
+        const account = readAccount()
+        const rows = models().map((m) => [
+          m.name,
+          m.vision ? (isZh ? "看图 + 文字" : "text+image") : (isZh ? "文字" : "text"),
+        ])
+        const accs = accountRows(isZh)
+        const ch = getChannel()
+        return {
+          type: "stack",
+          title: isZh ? "腾讯的鱼" : "Marvis",
+          children: [
+            {
+              type: "callout",
+              tone: account === null ? "warn" : ch.state === "bad" ? "warn" : "good",
+              text: account === null
+                ? (isZh
+                  ? "还没登录。先打开「鱼登录」App 用 QQ 登录一次，再回输入框上方点「鱼·导入凭证」。"
+                  : "Not signed in. Open the Fish Login app, sign in with QQ, then tap Fish code.")
+                : (isZh ? `已登录：${accountLine()}` : `Signed in: ${accountLine()}`),
+            },
+            { type: "text", text: channelText(isZh), tone: ch.state === "bad" ? "danger" : "muted" },
+            { type: "text", text: deviceText(isZh), tone: "muted" },
+            {
+              type: "metric",
+              label: isZh ? "可用 token" : "Available",
+              value: { $: "data.avail" },
+              caption: { $: "data.caption" },
+            },
+            ...(accs.length > 1
+              ? [
+                  { type: "text", text: isZh ? `本地账号（${accs.length}）· 点一行切换` : `Accounts (${accs.length}) · tap to switch`, tone: "muted" },
+                  { type: "list", items: accs },
+                ]
+              : []),
+            { type: "text", text: isZh ? "可用模型" : "Models", tone: "muted" },
+            { type: "table", columns: [isZh ? "模型" : "Model", isZh ? "输入" : "Input"], rows },
+            {
+              type: "actions",
+              items: [
+                { label: isZh ? "刷新额度" : "Refresh", action: "refresh" },
+                { label: isZh ? "检查通道" : "Check", action: "probe", style: "plain" },
+                { label: isZh ? "换指纹" : "Device id", action: "fingerprint", style: "plain" },
+                { label: isZh ? "退出登录" : "Sign out", action: "signout", style: "plain" },
+              ],
+            },
+          ],
+        }
+      },
+      // 面板打开时拉一次额度；点「刷新额度」用 refresh 再跑一次。
+      data: (scope, emit) => {
+        let alive = true
+        void (async () => {
+          const account = await ensureAccount().catch(() => null)
+          if (!alive) return
+          if (account === null) {
+            emit({ avail: "未登录", caption: "" })
+            return
+          }
+          try {
+            const w = await fetchWallet(account)
+            if (!alive) return
+            // 查通了就说明通道是活的（顺带把胶囊收回去）
+            markChannelOk()
+            emit({
+              avail: `${fmt(w.avail)} / ${fmt(w.total)}`,
+              caption: w.frozen > 0 ? `冻结 ${fmt(w.frozen)}` : "",
+            })
+          } catch (error) {
+            if (alive) emit({ avail: "查询失败", caption: String(error?.message ?? error).slice(0, 60) })
+          }
+        })()
+        return () => {
+          alive = false
+        }
+      },
+      actions: {
+        refresh: () => ({ refresh: true }),
+        /**
+         * 面板上的「换指纹」只能指路 —— 面板读不到剪贴板
+         * （`wants: ["clipboard"]` 只对 composer.actions / composer.tools 生效）。
+         * 真换的地方是输入框上方那枚「鱼·指纹」胶囊。
+         */
+        fingerprint: () => ({
+          toast: "去输入框上方点「鱼·指纹」：先在「鱼登录」复制一份新凭证，剪贴板里那枚会被收下",
+        }),
+        // 手动再探一次通道：失效了就把「鱼·导入凭证」放回来
+        probe: () => ({
+          pending: { label: "查通道", timeoutMs: 20_000 },
+          result: async () => {
+            const c = await probeChannel()
+            syncImport()
+            return { toast: `${channelText(true)}`.slice(0, 40) }
+          },
+        }),
+        // actions 的签名是 (scope, event)，event.value 才是 action.args 求值结果。
+        switch: (_scope, event) => {
+          const openid = String(event?.value?.openid ?? "")
+          if (openid === "") return { toast: "没认出要切哪个账号" }
+          const picked = setActiveAccount(openid)
+          if (picked === null) return { toast: "没这个账号（可能刚被删了）" }
+          // 用刚切过去那条的名字，别读 accountLine()——它里头会判 token 在不在，
+          // 号是好的但还没换过 token 的时候会被写成「未登录」。
+          const who = picked.nickname || `${picked.openid.slice(0, 6)}…`
+          const kind = picked.loginType === "2" ? "微信" : "QQ"
+          return { toast: `已切到 ${kind}·${who}`, refresh: true }
+        },
+        signout: () => {
+          signOut()
+          markChannelBad("已退出登录")
+          syncImport()
+          return { toast: "已退出登录", refresh: true }
+        },
+      },
+    })
+  })
+}
