@@ -282,6 +282,30 @@ footer a{color:var(--primary)}
 .fab:hover{transform:translateY(-2px)}
 @media (min-width:900px){ .fab{display:none} }
 
+/* ---------- 下载 · 实时同步 ---------- */
+.rel{
+  margin-top:18px;
+  border:1px solid var(--outline-variant);
+  border-radius:var(--r-xl);
+  background:var(--surface-container-lowest);
+  box-shadow:var(--shadow-1);
+  padding:18px 18px 6px;
+}
+.rel-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding-bottom:10px}
+.rel-tag{font-size:20px;font-weight:700;letter-spacing:.2px}
+.rel-meta{font-size:13px;color:var(--on-surface-variant)}
+.rel-list{display:flex;flex-direction:column}
+.rel-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--outline-variant)}
+.rel-name{flex:1 1 auto;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rel-size{flex:none;font-size:12px;color:var(--on-surface-variant);font-variant-numeric:tabular-nums}
+.rel-dl{flex:none;font-size:13px;font-weight:600;color:var(--primary);text-decoration:none;padding:6px 12px;border-radius:var(--r-full);background:var(--secondary-container)}
+.rel-dl:hover{filter:brightness(.97)}
+.rel-foot{padding:12px 0 14px;border-top:1px solid var(--outline-variant);font-size:12.5px;color:var(--on-surface-variant);line-height:1.6}
+.rel-foot a{color:var(--primary)}
+.rel-empty{padding:14px 0;font-size:13.5px;color:var(--on-surface-variant)}
+.rel-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--tertiary);margin-right:7px;vertical-align:1px}
+.rel-dot.is-stale{background:var(--error)}
+
 /* ---------- 动效 ---------- */
 .reveal{opacity:0;transform:translateY(14px);transition:opacity .5s var(--ease),transform .5s var(--ease)}
 .reveal.in{opacity:1;transform:none}
@@ -298,10 +322,11 @@ footer a{color:var(--primary)}
   <nav>
     <a href="#what">是什么</a>
     <a href="#start">装起来</a>
+    <a href="#download">下载</a>
     <a href="#trouble">403</a>
     <a href="#build">自己编</a>
   </nav>
-  <a class="dl" href="https://github.com/beihai000503/dsh-go-marvis/releases/tag/v2.1.2">
+  <a class="dl" data-live-href href="https://github.com/beihai000503/dsh-go-marvis/releases/latest">
     <svg viewBox="0 0 24 24"><path d="M11 4h2v8h3.5L12 16.5 7.5 12H11V4zM5 18h14v2H5z"/></svg>
     下载
   </a>
@@ -322,9 +347,9 @@ footer a{color:var(--primary)}
         对话、看图、切号、查额度，全在手机上，不用开电脑当代理。
       </p>
       <div class="actions">
-        <a class="btn btn-filled" href="https://github.com/beihai000503/dsh-go-marvis/releases/tag/v2.1.2">
+        <a class="btn btn-filled" data-live-href href="https://github.com/beihai000503/dsh-go-marvis/releases/latest">
           <svg viewBox="0 0 24 24"><path d="M11 4h2v8h3.5L12 16.5 7.5 12H11V4zM5 18h14v2H5z"/></svg>
-          下载 v2.1.2
+          下载 <span data-live="tag-label">v2.1.2</span>
         </a>
         <a class="btn btn-tonal" href="https://github.com/beihai000503/dsh-go-marvis">
           <svg viewBox="0 0 24 24"><path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0L19.2 12l-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>
@@ -332,9 +357,9 @@ footer a{color:var(--primary)}
         </a>
       </div>
       <div class="facts">
-        <span class="chip">DSH Go <b>2.1.2</b></span>
-        <span class="chip">插件 <b>0.8.4</b></span>
-        <span class="chip">登录 App <b>1.7.0</b></span>
+        <span class="chip">DSH Go <b data-live="dshgo">2.1.2</b></span>
+        <span class="chip">插件 <b data-live="plugin">0.8.4</b></span>
+        <span class="chip">登录 App <b data-live="login">1.7.0</b></span>
         <span class="chip"><b>35</b> 项测试</span>
       </div>
     </div>
@@ -429,6 +454,30 @@ footer a{color:var(--primary)}
     </ol>
   </section>
 
+  <!-- ================= 下载 · 实时 ================= -->
+  <section id="download">
+    <div class="sec-head reveal">
+      <div>
+        <p class="sec-label">实时同步 GitHub Releases</p>
+        <h2>两块，各自的最新一版</h2>
+        <p>这一块每次打开页面都去问一次 GitHub，把预装包、鱼登录各自最近的一版挑出来——所以站点不用重建，发了新 Release 刷新就能看到。拉不到（断网、或匿名接口的额度用完）就退回页面里写死的版本，下面会标红说明。</p>
+      </div>
+    </div>
+
+    <div class="rel reveal">
+      <div class="rel-head">
+        <span class="rel-tag" id="relTag">v2.1.2</span>
+        <span class="rel-meta" id="relMeta">正在问 GitHub…</span>
+      </div>
+      <div class="rel-list" id="relList">
+        <div class="rel-empty">等 GitHub 回话…</div>
+      </div>
+      <div class="rel-foot" id="relFoot">
+        全部发布： <a href="https://github.com/beihai000503/dsh-go-marvis/releases">github.com/beihai000503/dsh-go-marvis/releases</a>
+      </div>
+    </div>
+  </section>
+
   <!-- ================= 403 ================= -->
   <section id="trouble">
     <div class="sec-head reveal">
@@ -497,9 +546,9 @@ tools\build-apk.cmd
       <h2>先装上，再挑刺</h2>
       <p>有 bug 直接开 issue。想自己出包，源码、打包脚本、测试都在仓库里。</p>
       <div class="actions">
-        <a class="btn btn-filled" href="https://github.com/beihai000503/dsh-go-marvis/releases/tag/v2.1.2">
+        <a class="btn btn-filled" data-live-href href="https://github.com/beihai000503/dsh-go-marvis/releases/latest">
           <svg viewBox="0 0 24 24"><path d="M11 4h2v8h3.5L12 16.5 7.5 12H11V4zM5 18h14v2H5z"/></svg>
-          下载 v2.1.2
+          下载 <span data-live="tag-label">v2.1.2</span>
         </a>
         <a class="btn btn-outlined" href="https://github.com/beihai000503/dsh-go-marvis">GitHub 仓库</a>
       </div>
@@ -512,7 +561,7 @@ tools\build-apk.cmd
   <span>uskey 算法出自 <a href="https://github.com/HanHan666666/MiraiHub">MiraiHub</a>（MIT）</span>
 </footer>
 
-<a class="fab" href="https://github.com/beihai000503/dsh-go-marvis/releases/tag/v2.1.2">
+<a class="fab" data-live-href href="https://github.com/beihai000503/dsh-go-marvis/releases/latest">
   <svg viewBox="0 0 24 24"><path d="M11 4h2v8h3.5L12 16.5 7.5 12H11V4zM5 18h14v2H5z"/></svg>
   下载
 </a>
@@ -544,6 +593,163 @@ tools\build-apk.cmd
     });
   }, { rootMargin: "0px 0px -10% 0px", threshold: 0.1 });
   items.forEach(function (el) { io.observe(el); });
+
+  /* ---------- 实时同步 GitHub Releases ----------
+     每次打开页面都问一次 GitHub，拉到了就把下载入口、版本角标全换成最新；
+     拉不到就留着页面里写死的那一版，并在下面标红说明。
+     注意：匿名调接口是每 IP 每小时 60 次，正常看页面足够；真被限了也只是
+     "退回到写死的版本"，不会白屏。 */
+  var REPO = "beihai000503/dsh-go-marvis";
+  var API = "https://api.github.com/repos/" + REPO + "/releases?per_page=20";
+
+  function humanSize(n) {
+    if (typeof n !== "number") return "";
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return Math.round(n / 1024) + " KB";
+    return n + " B";
+  }
+
+  function setLiveText(key, value) {
+    var nodes = document.querySelectorAll('[data-live="' + key + '"]');
+    Array.prototype.forEach.call(nodes, function (n) { n.textContent = value; });
+  }
+
+  /** 把各条发布里挂的文件摊平成一串，新的排前面 */
+  function flatten(all) {
+    var out = [];
+    all.forEach(function (rel) {
+      if (rel.draft) return;
+      (rel.assets || []).forEach(function (a) {
+        if (a.state !== "uploaded") return;
+        out.push({
+          name: a.name,
+          size: a.size,
+          url: a.browser_download_url,
+          release: rel.html_url,
+          tag: rel.tag_name,
+          at: Date.parse(rel.published_at || rel.created_at || 0) || 0
+        });
+      });
+    });
+    // 接口给回来的顺序不保证（实测 v2.1.2 会排在比它更晚建的版本前面），自己排
+    out.sort(function (x, y) { return y.at - x.at; });
+    return out;
+  }
+
+  /** 文件名里的版本号，比如 dsh-go-2.1.2-local-marvis-0.8.4-arm64.apk → [2,1,2] */
+  function versionOf(name) {
+    var m = /(?:dsh-go|yulogin|local-marvis)[-_]v?(\d+(?:\.\d+)+)/i.exec(name);
+    return m ? m[1].split(".").map(Number) : null;
+  }
+
+  function compareVersion(a, b) {
+    if (!a) return b ? -1 : 0;
+    if (!b) return 1;
+    for (var i = 0; i < Math.max(a.length, b.length); i++) {
+      var x = a[i] || 0;
+      var y = b[i] || 0;
+      if (x !== y) return x - y;
+    }
+    return 0;
+  }
+
+  /**
+   * 同一类只留最新那个。
+   *
+   * 不能只按时间挑：那个 archive-* 的归档发布今天才建、里面装的是 1.0.16 的老包，
+   * 按时间排它会在 v2.1.2 前面。所以先比版本号，版本相同才比发布先后。
+   */
+  function pickLatest(files) {
+    var best = {};
+    files.forEach(function (f) {
+      var bucket = /dsh-go/i.test(f.name) ? "dsh-go"
+                 : /yulogin/i.test(f.name) ? "yulogin"
+                 : f.name.replace(/[\d.]+/g, "#");
+      f.ver = versionOf(f.name);
+      var cur = best[bucket];
+      if (!cur) { best[bucket] = f; return; }
+      // 预装包优先要带插件的那个（名字里有 local-marvis）；
+      // 同版本时也优先它，不然会挑到只换了 runtime 的裸包
+      if (bucket === "dsh-go") {
+        var fHas = /local-marvis/i.test(f.name) ? 1 : 0;
+        var cHas = /local-marvis/i.test(cur.name) ? 1 : 0;
+        if (fHas !== cHas) {
+          if (fHas > cHas) best[bucket] = f;
+          return;
+        }
+      }
+      var d = compareVersion(f.ver, cur.ver);
+      if (d > 0 || (d === 0 && f.at > cur.at)) best[bucket] = f;
+    });
+    var rank = { "dsh-go": 0, "yulogin": 1 };
+    return Object.keys(best).map(function (k) {
+      return best[k];
+    }).sort(function (x, y) {
+      var rx = rank[/dsh-go/i.test(x.name) ? "dsh-go" : /yulogin/i.test(x.name) ? "yulogin" : ""];
+      var ry = rank[/dsh-go/i.test(y.name) ? "dsh-go" : /yulogin/i.test(y.name) ? "yulogin" : ""];
+      return (rx === undefined ? 9 : rx) - (ry === undefined ? 9 : ry);
+    });
+  }
+
+  function renderRelease(files, syncedAt) {
+    var main = files.filter(function (f) { return /dsh-go/i.test(f.name); })[0] || files[0];
+    var mainVer = main && main.ver ? main.ver.join(".") : null;
+    document.getElementById("relTag").textContent = mainVer ? "v" + mainVer : (main ? main.tag : "—");
+    document.getElementById("relMeta").innerHTML =
+      '<span class="rel-dot"></span>' + files.length + " 个文件 · 取各自最新的一版";
+
+    var list = document.getElementById("relList");
+    list.innerHTML = files.length
+      ? files.map(function (f) {
+          return '<div class="rel-row">' +
+            '<span class="rel-name" title="' + f.name + " · " + f.tag + '">' + f.name + "</span>" +
+            '<span class="rel-size">' + humanSize(f.size) + "</span>" +
+            '<a class="rel-dl" href="' + f.url + '">下载</a>' +
+          "</div>";
+        }).join("")
+      : '<div class="rel-empty">仓库里还没有挂出来的文件。</div>';
+
+    // 主按钮直接指向预装包本体
+    if (main) {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-live-href]"), function (a) {
+        a.setAttribute("href", main.url);
+      });
+    }
+
+    var allNames = files.map(function (f) { return f.name; }).join("\n");
+    var dshgo = /dsh-go-(\d+(?:\.\d+)+)/i.exec(allNames);
+    var plugin = /local-marvis-(\d+(?:\.\d+)+)/i.exec(allNames);
+    var login = /yulogin-(\d+(?:\.\d+)+)/i.exec(allNames);
+    if (dshgo) setLiveText("dshgo", dshgo[1]);
+    if (plugin) setLiveText("plugin", plugin[1]);
+    if (login) setLiveText("login", login[1]);
+    setLiveText("tag-label", dshgo ? dshgo[1] : (main ? main.tag : ""));
+
+    document.getElementById("relFoot").insertAdjacentHTML("afterbegin",
+      '<span class="rel-dot"></span>已在 ' + syncedAt + " 取到 GitHub 上的最新一版。<br>");
+  }
+
+  function renderStale(reason) {
+    document.getElementById("relMeta").innerHTML =
+      '<span class="rel-dot is-stale"></span>没能问到 GitHub（' + reason + "）";
+    document.getElementById("relFoot").insertAdjacentHTML("afterbegin",
+      '<span class="rel-dot is-stale"></span>下面是页面里写死的版本，可能已经不是最新的。<br>');
+  }
+
+  if (!window.fetch) {
+    renderStale("浏览器太老");
+  } else {
+    fetch(API, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (all) {
+        if (!Array.isArray(all) || !all.length) throw new Error("还没有发布记录");
+        renderRelease(pickLatest(flatten(all)), new Date().toLocaleString("zh-CN", { hour12: false }));
+      })
+      .catch(function (e) { renderStale(e && e.message ? e.message : "网络不通"); });
+  }
 })();
 </script>
 </body>
