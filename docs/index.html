@@ -128,14 +128,15 @@
   /* ---------- 步骤 ---------- */
   ol.steps{list-style:none;counter-reset:s;margin:clamp(30px,4vw,48px) 0 0;padding:0;display:grid;gap:0}
   ol.steps li{
-    counter-increment:s;display:grid;grid-template-columns:52px 1fr;gap:clamp(14px,2vw,26px);
-    padding:24px 0;border-top:1px solid var(--line);align-items:start;
+    counter-increment:s;display:flex;gap:clamp(14px,2vw,26px);
+    padding:24px 0;border-top:1px solid var(--line);align-items:flex-start;
   }
   ol.steps li:last-child{border-bottom:1px solid var(--line)}
   ol.steps li::before{
-    content:counters(s,decimal-leading-zero);font-family:var(--mono);font-size:12.5px;
+    content:counter(s,decimal-leading-zero);flex:0 0 46px;font-family:var(--mono);font-size:12.5px;
     color:var(--accent);padding-top:4px;letter-spacing:.06em;
   }
+  ol.steps li > div{flex:1 1 auto;min-width:0}
   ol.steps h4{margin:0 0 4px;font-size:16.5px;font-weight:620}
   ol.steps p{margin:0;color:var(--ink-2);font-size:14.5px}
 
