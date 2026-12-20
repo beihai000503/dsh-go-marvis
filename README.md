@@ -27,16 +27,26 @@
 
 ## 快速上手
 
-### 1. 装两个 APK
+### 1. 把插件放进手机
 
-- **DSH Go（带插件版）**：从 [Releases](../../releases) 下 `dsh-go-marvis-arm64.apk`，
-  或按下面「自己打包」编一份。它就是在官方 DSH Go 里预装了 `plugin/`。
-- **鱼登录**：从 Releases 下 `yulogin.apk`。
+两条路，任选：
 
-> 官方版 DSH Go 也能用：把 `plugin/` 整个目录塞进手机，在 `cordis.patch.yml` 里加一条就行
-> （见「手动安装插件」）。
+- **手动安装插件**（最快，官方 DSH Go 就能用）：把 `plugin/` 整个目录拷到手机，
+  在 DSH Go 的 `cordis.patch.yml` 里加一条（见下面「手动安装插件」）。
+- **打成预装 APK**：按「打成预装 APK」那一节编一份，装上去就有插件。
 
-### 2. 登录，拿凭证
+> 本仓**不提供预编译 APK**。原因很实在：`qimei36` 是一台具体设备的指纹，
+> 谁编的包就带着谁的，公开出去既泄露也活不久。
+
+「鱼登录」自己编一份就行，`login-app/` 是完整的 Android 工程。
+
+### 2. 编并装「鱼登录」，拿凭证
+
+```bash
+cd login-app
+cp local.properties.example local.properties   # 填你的 SDK 路径
+./gradlew assembleRelease                       # → app/build/outputs/apk/release/
+```
 
 打开「鱼登录」→ 选 QQ 或微信 → 走官方登录页 → 登录成功它会**自动把凭证复制到剪贴板**。
 
