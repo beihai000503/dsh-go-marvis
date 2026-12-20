@@ -23,6 +23,11 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim()
 }
 
+/** 跟 git() 一样，但**不**去掉末尾换行 —— 提交对象原样读要用这个 */
+function gitRaw(...args) {
+  return execFileSync("git", args, { encoding: "utf8" })
+}
+
 function token() {
   const t = execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim()
   if (t === "") throw new Error("拿不到 gh token：先跑一次 gh auth login")
@@ -60,12 +65,16 @@ function remoteRepo() {
 
 /** 本地 HEAD 的原始 commit 对象 */
 function headCommit() {
-  const raw = git("cat-file", "-p", "HEAD")
+  // 注意：不能 trim。提交对象末尾那个换行是算 sha 的一部分，去掉就对不上了。
+  const raw = gitRaw("cat-file", "-p", "HEAD")
   const [header, ...rest] = raw.split("\n\n")
   const lines = header.split("\n")
-  const get = (key) => lines.find((l) => l.startsWith(`${key} `))?.slice(key.length + 1)
-  const authorLine = get("author")
-  const committerLine = get("committer")
+  // 注意：authorRaw / committerRaw 要带 "author " / "committer " 前缀，
+  // 因为拼回提交对象时前缀本身就是对象内容的一部分。
+  const authorRaw = lines.find((l) => l.startsWith("author "))
+  const committerRaw = lines.find((l) => l.startsWith("committer "))
+  const authorLine = authorRaw?.slice("author ".length)
+  const committerLine = committerRaw?.slice("committer ".length)
   // "Name <mail> 1734600000 +0800"
   const parse = (line) => {
     const m = line.match(/^(.*) <([^>]*)> (\d+) ([+-]\d{4})$/)
@@ -79,8 +88,31 @@ function headCommit() {
     parent: lines.find((l) => l.startsWith("parent "))?.slice(7) ?? null,
     author: parse(authorLine),
     committer: parse(committerLine),
+    authorRaw,
+    committerRaw,
     message: rest.join("\n\n"),
   }
+}
+
+/**
+ * 把本地提交原样拼出来，问 git 它自己的 sha 是多少。
+ *
+ * 这是 push 之前的自检：拼得回来，说明 API 那边造出来的提交号也会一样，
+ * 本地和远端就不会分叉；拼不回来就说明这个提交对象里有我们不认识的头
+ * （gpgsig、encoding 之类），那就别硬推。
+ */
+function reproduceLocalSha(head) {
+  const header = [
+    `tree ${head.tree}`,
+    ...(head.parent === null ? [] : [`parent ${head.parent}`]),
+    head.authorRaw,
+    head.committerRaw,
+  ].join("\n")
+  const text = `${header}\n\n${head.message}`
+  return execFileSync("git", ["hash-object", "-t", "commit", "--stdin"], {
+    input: text,
+    encoding: "utf8",
+  }).trim()
 }
 
 /** 本地每个文件的 (path, mode, blob sha) —— 直接问 git，不要自己算 */
@@ -111,6 +143,15 @@ try {
 console.log(`仓库 ${owner}/${repo}  分支 ${branch}`)
 console.log(`本地 HEAD ${head.sha}`)
 console.log(`远端 HEAD ${remoteHeadSha === "" ? "(还不存在)" : remoteHeadSha}`)
+
+// 先自检：本地这个提交能不能原样拼回来
+const repro = reproduceLocalSha(head)
+if (repro !== head.sha) {
+  console.log(`\n✗ 本地提交拼不回来：${repro} ≠ ${head.sha}`)
+  console.log("   这个提交对象里可能有 gpgsig / encoding 之类的头，API 复制不了。")
+  console.log("   这种情况只能等 github.com 通了用 git push，或者换个没有签名的提交。")
+  return 5
+}
 
 if (remoteHeadSha === head.sha) {
   console.log("两边一样，没东西可推。")
