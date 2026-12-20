@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  沉浸式主题：
+    · 状态栏、导航栏都给透明色，界面画到它们底下去
+    · 内容是浅色，所以图标用深色（windowLightStatusBar）
+    · 真正干活的是 MainActivity.applyEdgeToEdge()，这里只是保证
+      第一帧（WebView 还没画出来之前）不会闪一块白条
+-->
+<resources>
+
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F6FA</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+</resources>

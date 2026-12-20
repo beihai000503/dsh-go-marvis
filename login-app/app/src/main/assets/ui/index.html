@@ -22,6 +22,9 @@
   <span class="ptr-text" id="ptrText">下拉刷新</span>
 </div>
 
+<!-- 往下滚之后，状态栏底下垫一层，别让卡片文字钻到信号、电池那些图标底下 -->
+<div class="scrim" id="scrim"></div>
+
 <div class="page">
 
   <!-- ===== 顶部 ===== -->
@@ -36,6 +39,18 @@
 
   <!-- ===== 主体 ===== -->
   <main class="body">
+
+    <!-- 外观：跟随系统 / 浅色 / 深色 -->
+    <section class="card look" id="lookCard">
+      <div class="look-head">
+        <span class="quota-title">外观</span>
+      </div>
+      <div class="seg" id="themeSeg">
+        <button class="seg-btn" type="button" data-mode="system">跟随系统</button>
+        <button class="seg-btn" type="button" data-mode="light">浅色</button>
+        <button class="seg-btn" type="button" data-mode="dark">深色</button>
+      </div>
+    </section>
 
     <!-- 账号卡 -->
     <section class="card account" id="accountCard">

@@ -29,6 +29,87 @@
     catch (e) { toast('调用出错：' + e); }
   }
 
+  /* ---------- 外观（跟随系统 / 浅色 / 深色） ---------- */
+
+  var THEME_KEY = 'fish.theme';
+  var THEME_MODES = ['system', 'light', 'dark'];
+
+  var themeState = {
+    mode: 'system',      // 用户选的：system / light / dark
+    systemDark: false,   // 系统当前是不是深色
+    resolved: 'light'    // 最终生效的那个
+  };
+
+  function storedTheme() {
+    try {
+      var v = window.localStorage.getItem(THEME_KEY);
+      return THEME_MODES.indexOf(v) >= 0 ? v : 'system';
+    } catch (e) {
+      return 'system';
+    }
+  }
+
+  function saveTheme(mode) {
+    try { window.localStorage.setItem(THEME_KEY, mode); } catch (e) { /* 存不了就算了 */ }
+  }
+
+  /**
+   * 问系统现在是不是深色。
+   *
+   * 不能只用 matchMedia：WebView 里 prefers-color-scheme 跟的是 **App 主题**，
+   * 而 App 主题被 styles.xml 锁成了浅色，问它永远答浅色。所以先问 Java
+   * （它读的是 Configuration.uiMode，那个才是跟系统的），浏览器预览时再退回 matchMedia。
+   */
+  function askSystemDark() {
+    if (N && typeof N.systemTheme === 'function') {
+      try { return String(N.systemTheme()) === 'dark'; } catch (e) { /* 往下退 */ }
+    }
+    try { return window.matchMedia('(prefers-color-scheme: dark)').matches; }
+    catch (e) { return false; }
+  }
+
+  function renderThemeSeg() {
+    each('#themeSeg .seg-btn', function (btn) {
+      if (btn.getAttribute('data-mode') === themeState.mode) {
+        btn.classList.add('is-on');
+      } else {
+        btn.classList.remove('is-on');
+      }
+    });
+  }
+
+  function applyTheme() {
+    var dark = themeState.mode === 'dark'
+            || (themeState.mode === 'system' && themeState.systemDark);
+    themeState.resolved = dark ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', themeState.resolved);
+    // 状态栏、导航栏的图标颜色要跟着翻：深底配黑图标就看不见了
+    if (N) { call('setDark', dark); }
+    renderThemeSeg();
+  }
+
+  function initTheme() {
+    themeState.mode = storedTheme();
+    themeState.systemDark = askSystemDark();
+    applyTheme();
+
+    var seg = $('themeSeg');
+    if (!seg) { return; }
+    seg.addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== seg && !el.getAttribute('data-mode')) {
+        el = el.parentNode;
+      }
+      if (!el || el === seg) { return; }
+      var mode = el.getAttribute('data-mode');
+      if (THEME_MODES.indexOf(mode) < 0) { return; }
+      themeState.mode = mode;
+      saveTheme(mode);
+      themeState.systemDark = askSystemDark();
+      applyTheme();
+    });
+  }
+
   /* ---------- 下拉刷新 ---------- */
 
   /**
@@ -67,7 +148,9 @@
     var bar = ptrEl();
     var page = pageEl();
     if (bar) {
-      bar.style.transform = 'translateY(' + (px - 52) + 'px)';
+      // 条子实际高度 = 52 + 状态栏高度，硬写 52 会让它在收起时露出半截
+      var barH = bar.offsetHeight || 52;
+      bar.style.transform = 'translateY(' + (px - barH) + 'px)';
     }
     if (page) {
       page.style.transform = px > 0 ? 'translateY(' + px + 'px)' : '';
@@ -500,6 +583,19 @@
       render();
     },
 
+    /**
+     * 系统换了深浅（Java 收到 uiMode 变化后叫过来）。
+     * 只有选着「跟随系统」时才需要重画；选了固定档就只更新一下内部状态。
+     */
+    onSystemTheme: function (value) {
+      themeState.systemDark = String(value) === 'dark';
+      if (themeState.mode === 'system') {
+        applyTheme();
+      } else {
+        renderThemeSeg();
+      }
+    },
+
     /** 已存有登录态时由 Java 灌进来 */
     setAccount: function (nickname, openid, loginType, expiresAt) {
       state.loggedIn = !!(openid);
@@ -639,8 +735,33 @@
 
   /* ---------- 启动 ---------- */
 
+  /* ---------- 状态栏垫层 ---------- */
+
+  // 主题要紧早，晚一步深色模式下会先白闪一下
+  initTheme();
+
+  var scrimEl = $('scrim');
+  var scrimOn = false;
+
+  /** 滚过一点点就把垫子显出来，回顶再收掉（只记状态，不每帧写 DOM） */
+  function updateScrim() {
+    if (!scrimEl) { return; }
+    var y = window.scrollY || document.documentElement.scrollTop || 0;
+    var on = y > 6;
+    if (on === scrimOn) { return; }
+    scrimOn = on;
+    if (on) {
+      scrimEl.classList.add('show');
+    } else {
+      scrimEl.classList.remove('show');
+    }
+  }
+
+  window.addEventListener('scroll', updateScrim, { passive: true });
+
   document.addEventListener('DOMContentLoaded', function () {
     render();
+    updateScrim();
     if (N) {
       // 页面就绪，让 Java 把已有状态灌进来
       call('onReady');
@@ -650,6 +771,7 @@
   // DOMContentLoaded 可能已经过了（脚本在 body 末尾）
   if (document.readyState !== 'loading') {
     render();
+    updateScrim();
     if (N) { setTimeout(function () { call('onReady'); }, 0); }
   }
 })();

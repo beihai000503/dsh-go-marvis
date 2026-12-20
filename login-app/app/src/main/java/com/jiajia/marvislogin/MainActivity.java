@@ -4,8 +4,13 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -42,6 +47,8 @@ public class MainActivity extends Activity {
     private WebView viewHost;
     /** 腾讯登录页 */
     private WebView loginView;
+    /** 装两个 WebView 的根布局（切深浅色时要换底色） */
+    private FrameLayout rootView;
 
     /** 网页加载完了没有 */
     private volatile boolean uiReady = false;
@@ -52,7 +59,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        applyEdgeToEdge();
+
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.setBackgroundColor(0xFFFFFFFF);
 
         // ---------- 内层：腾讯登录页 ----------
@@ -68,6 +78,8 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+
+        installInsetWatcher(root);
 
         AccountStore store = new AccountStore(this);
         core = new LoginCore(this, loginView, store, new LoginCore.Host() {
@@ -143,6 +155,160 @@ public class MainActivity extends Activity {
         setupViewHost();
         setupLoginView();
         viewHost.loadUrl("file:///android_asset/ui/index.html");
+    }
+
+    // ==================== 沉浸式（状态栏 / 导航栏） ====================
+
+    /**
+     * 状态栏和底部导航栏都画成透明，让网页铺到它们下面去。
+     *
+     * 三件事：
+     *   1. 两条栏的颜色给透明，并关掉系统在 29+ 给它们自动加的那层半透明遮罩；
+     *   2. 布局标志里加上 LAYOUT_FULLSCREEN / LAYOUT_HIDE_NAVIGATION —— 这是
+     *      「内容可以画到栏底下」的开关，少了它透明色只是一块纯黑或者纯白；
+     *   3. 页面底色是浅色，所以图标要深色（23+ 是状态栏、26+ 是导航栏），
+     *      不设这一条，深图标配浅底会看不见。
+     *
+     * 刘海：28+ 允许画进刘海区，否则状态栏那段会空出一条黑边。
+     */
+    private void applyEdgeToEdge() {
+        Window w = getWindow();
+
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            // 29 起系统会自作主张给透明栏加一层对比遮罩，关掉才是真的透明
+            w.setStatusBarContrastEnforced(false);
+            w.setNavigationBarContrastEnforced(false);
+        }
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
+
+        applySystemBars(isSystemDark());
+    }
+
+    /**
+     * 按当前深浅换两条栏的图标颜色和窗口底色。
+     *
+     * 浅色底要深图标（LIGHT_* 这两个标志的意思其实是「底色浅，请把图标画深」），
+     * 深色底反过来。窗口底色也一起换：WebView 还没画出内容的那一瞬间，
+     * 露出来的就是这一层，浅色模式闪白、深色模式闪白就特别扎眼。
+     */
+    private void applySystemBars(boolean dark) {
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (!dark) {
+            if (Build.VERSION.SDK_INT >= 23) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+        }
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+
+        int bg = dark ? 0xFF0F1218 : 0xFFF4F6FA;
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
+        if (rootView != null) {
+            rootView.setBackgroundColor(bg);
+        }
+        if (viewHost != null) {
+            viewHost.setBackgroundColor(bg);
+        }
+    }
+
+    /** 系统现在是深色吗（跟的是系统设置，不是网页选的那个） */
+    private boolean isSystemDark() {
+        int mode = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * 系统换了深浅（开了 uiMode 这个 configChanges，所以不会被重建）。
+     *
+     * 不在这里直接改栏车图标：用户可能选的是「固定深色」或「固定浅色」，
+     * 最终怎么画由网页说了算。这里只把「系统变了」告诉它。
+     */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        runJs("if(window.FishUI&&FishUI.onSystemTheme){FishUI.onSystemTheme('"
+                + (isSystemDark() ? "dark" : "light") + "');}");
+    }
+
+    /**
+     * 把两条栏实际有多高告诉网页。
+     *
+     * WebView 里 {@code env(safe-area-inset-*)} 在 Android 上恒为 0，指望它让位
+     * 是空的。所以量出来、写成 CSS 变量 {@code --sat} / {@code --sab}，样式表那边
+     * 用 var(...) 兜 env(...)。
+     *
+     * 监听挂在 root 上而不是 WebView 上：横竖屏切换、手势导航条出现/收起、
+     * 输入法弹出都会重发一次 insets。
+     */
+    private void installInsetWatcher(FrameLayout root) {
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int top;
+                int bottom;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars =
+                            insets.getInsets(WindowInsets.Type.systemBars());
+                    top = bars.top;
+                    bottom = bars.bottom;
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                pushInsets(top, bottom);
+                // 不消费：两个 WebView 仍然要满屏，让位的事交给 CSS
+                return insets;
+            }
+        });
+        root.requestApplyInsets();
+    }
+
+    /** 只写有变化的那个，避免每帧刷一次 DOM */
+    private int lastInsetTop = -1;
+    private int lastInsetBottom = -1;
+
+    private void pushInsets(final int top, final int bottom) {
+        if (top == lastInsetTop && bottom == lastInsetBottom) {
+            return;
+        }
+        lastInsetTop = top;
+        lastInsetBottom = bottom;
+
+        // 腾讯登录页不受我们控制，不能让它被状态栏压住（二维码顶上去就扫不了）。
+        // 它自己留白、底色是白的，正好跟深色状态栏图标搭得上。
+        if (loginView != null) {
+            loginView.setPadding(0, top, 0, 0);
+        }
+
+        // 单位要换：insets 是物理像素，CSS 的 px 是 dp。不除密度，
+        // 状态栏 44dp 会被当成 121px 写进样式表，顶上就空出一大条。
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            density = 1f;
+        }
+        int cssTop = Math.round(top / density);
+        int cssBottom = Math.round(bottom / density);
+
+        runJs("(function(){var r=document.documentElement.style;"
+                + "r.setProperty('--sat','" + cssTop + "px');"
+                + "r.setProperty('--sab','" + cssBottom + "px');"
+                + "})();");
     }
 
     // ==================== 管理后台 ====================
@@ -462,6 +628,34 @@ public class MainActivity extends Activity {
         }
 
         // ==================== 设备指纹 ====================
+
+        // ==================== 外观 ====================
+
+        /**
+         * 网页问一句"系统现在是深色吗"。
+         *
+         * 必须由 Java 答：WebView 的 prefers-color-scheme 跟的是 App 主题，
+         * 而 App 主题被我们锁成浅色，问它永远是浅色。
+         */
+        @JavascriptInterface
+        public String systemTheme() {
+            return isSystemDark() ? "dark" : "light";
+        }
+
+        /**
+         * 网页定了最终是深还是浅（可能是"跟随系统"，也可能是用户手选的固定档），
+         * 让两条栏的图标颜色和窗口底色跟着翻。
+         */
+        @JavascriptInterface
+        public void setDark(final boolean dark) {
+            runOnUiThread(new Runnable() {
+
+                @Override
+                public void run() {
+                    applySystemBars(dark);
+                }
+            });
+        }
 
         /** 网页上填好了按「存下」——传的是 36 位 hex */
         @JavascriptInterface
