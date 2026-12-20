@@ -24,3 +24,12 @@ WebView 打开官方登录页，`plugin` 只与本机/本账号自己的接口�
 - 任何人的账号凭证（`auth.json`）、真实设备指纹（`qimei36.txt`）、
   `ACCESS_KEY` 之外的私钥材料，都不在仓库里。
 - 仓库里出现的 `qimei36.default.txt.example` 是**占位格式示例**，不是可用的真值。
+
+## 关于 Releases 里的 APK
+
+源码里没有真指纹，但 **Releases 里的安装包里有** —— 那些包是编包那台机器打出来的，
+rootfs 里带着它的 `qimei36`。这不是泄漏别人的数据（就是作者自己的设备），但请知道两件事：
+
+- 它不一定还能用。被 `4100404` 拦的时候，点「鱼·指纹」换一枚就行。
+- 想干净，就自己按 README 编一份，`plugin/lib/marvis/qimei36.default.txt` 留空即可，
+  运行时现生成，再在手机上换。
