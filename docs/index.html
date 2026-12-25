@@ -271,6 +271,18 @@ footer{
 }
 footer a{color:var(--primary)}
 
+/* ---------- 钟灵署名 ---------- */
+.zl-sign{
+  max-width:1120px;margin:0 auto;padding:26px clamp(16px,4vw,28px) 0;
+  display:flex;justify-content:center;
+}
+.zl-sign img{width:208px;height:auto;opacity:.82}
+.zl-on-dark{display:none}
+@media (prefers-color-scheme: dark){
+  .zl-on-light{display:none}
+  .zl-on-dark{display:inline}
+}
+
 /* ---------- FAB ---------- */
 .fab{
   position:fixed;right:20px;bottom:24px;z-index:40;height:56px;padding:0 22px;border-radius:var(--r-lg);
@@ -555,6 +567,11 @@ tools\build-apk.cmd
     </div>
   </section>
 </main>
+
+<div class="zl-sign" role="img" aria-label="钟灵软件设计局 · 钟灵航空工业与软件集团">
+  <img class="zl-on-light" src="logo-zhongling.png" alt="钟灵软件设计局" />
+  <img class="zl-on-dark" src="logo-zhongling-light.png" alt="钟灵软件设计局" />
+</div>
 
 <footer>
   <span>MIT · 第三方项目，与腾讯、DeepSeek 均无关联</span>
