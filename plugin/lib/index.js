@@ -198,6 +198,7 @@ function deviceText(isZh) {
     bundled: isZh ? "包里自带" : "bundled",
     generated: isZh ? "本机生成（不可靠）" : "generated locally (unreliable)",
     disk: isZh ? "盘上原样" : "on disk",
+    inherited: isZh ? "电脑端带过来的" : "carried over from the desktop",
   }[info.source] ?? info.source
   return isZh ? `设备指纹 ${short} · ${from}` : `Device id ${short} · ${from}`
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.jiajia.marvislogin"
         minSdk = 24
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.8.1"
+        versionCode = 16
+        versionName = "1.8.3"
     }
 
     // KTS 按顺序求值：这个块必须在 buildTypes 前面

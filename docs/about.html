@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#131010">
+<title>关于 · DSH 鱼 Go</title>
+<style>
+  :root{
+    --bg:#131010;
+    --card:#1d1917;
+    --card-2:#221d1a;
+    --ink:#efe7e2;
+    --ink-2:#b7aca6;
+    --ink-3:#8b817c;
+    --peach:#f2b79f;
+    --peach-ink:#2a1a13;
+    --green:#7fc7a4;
+    --blue:#7fb2d8;
+    --line:rgba(255,255,255,.07);
+    --zhongsoft:#000095;
+    --radius:20px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--ink)}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+    font-size:16px;line-height:1.6;
+    padding:calc(18px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
+    -webkit-text-size-adjust:100%;
+  }
+  .wrap{max-width:560px;margin:0 auto}
+
+  /* ── 头部 ── */
+  header{display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 0 24px}
+  .mark{
+    width:76px;height:76px;border-radius:26px;
+    background:linear-gradient(150deg,#2b2422,#1a1614);
+    border:1px solid var(--line);
+    display:grid;place-items:center;margin-bottom:14px;
+    box-shadow:0 10px 30px rgba(0,0,0,.45);
+  }
+  .mark svg{width:42px;height:42px;display:block}
+  h1{margin:0;font-size:25px;letter-spacing:.4px;font-weight:650}
+  .sub{margin-top:6px;color:var(--ink-2);font-size:13.5px}
+  .pill{
+    margin-top:12px;display:inline-flex;align-items:center;gap:7px;
+    padding:6px 13px;border-radius:999px;
+    background:var(--card);border:1px solid var(--line);
+    color:var(--ink-2);font-size:12.5px;font-variant-numeric:tabular-nums;
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--green)}
+
+  /* ── 卡片 ── */
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px 16px;margin:0 0 14px;
+  }
+  .card.tight{padding:4px 0}
+  .card h2{
+    margin:0 0 10px;font-size:12.5px;letter-spacing:.6px;
+    color:var(--ink-3);font-weight:600;text-transform:none;
+  }
+  .card p{margin:0 0 10px;color:var(--ink-2);font-size:14.5px}
+  .card p:last-child{margin-bottom:0}
+  .card b{color:var(--ink);font-weight:600}
+
+  /* 行 */
+  .row{
+    display:flex;align-items:center;gap:13px;
+    padding:13px 16px;text-decoration:none;color:inherit;
+  }
+  .row + .row{border-top:1px solid var(--line)}
+  .row .ic{
+    width:36px;height:36px;flex:0 0 36px;border-radius:12px;
+    display:grid;place-items:center;font-size:16px;
+  }
+  .ic.peach{background:rgba(242,183,159,.16);color:var(--peach)}
+  .ic.green{background:rgba(127,199,164,.16);color:var(--green)}
+  .ic.blue{background:rgba(127,178,216,.16);color:var(--blue)}
+  .row .txt{flex:1;min-width:0}
+  .row .t{font-size:15.5px}
+  .row .d{margin-top:2px;font-size:12.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .chev{color:var(--ink-3);font-size:17px;flex:0 0 auto}
+  .row:active{background:var(--card-2)}
+
+  /* 作者 */
+  .author{display:flex;align-items:center;gap:14px;padding:4px 0 2px}
+  .avatar{
+    width:46px;height:46px;flex:0 0 46px;border-radius:15px;
+    background:#000095;
+    border:1px solid rgba(255,255,255,.16);
+    display:grid;place-items:center;font-size:19px;color:#f2f6ff;
+  }
+  .author .n{font-size:17px;font-weight:600;letter-spacing:.3px}
+  .author .y{margin-top:3px;font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .author .p{margin-top:2px;font-size:12px;color:var(--ink-3)}
+
+  /* 字标 */
+  .brandmark-img{display:block;width:214px;height:auto;opacity:.92}
+  .brandmark{display:flex;justify-content:center;margin:0 0 14px;opacity:.9}
+
+  /* 页脚 */
+  footer{margin-top:20px;text-align:center;color:var(--ink-3);font-size:12px;line-height:1.9}
+  footer .fish{font-size:15px;opacity:.5}
+
+  /* 光晕 */
+  .glow{
+    position:fixed;left:50%;top:-140px;width:340px;height:280px;transform:translateX(-50%);
+    background:radial-gradient(closest-side,rgba(242,183,159,.16),transparent 72%);
+    pointer-events:none;z-index:-1;
+  }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<div class="wrap">
+
+  <header>
+    <h1>DSH 鱼 Go</h1>
+    <div class="sub">把腾讯的鱼，装进这台手机</div>
+    <div class="pill"><span class="dot"></span>版本 2.2.0 · 12221204</div>
+  </header>
+
+  <section class="card">
+    <h2>这个包是什么</h2>
+    <p><b>DSH 鱼 Go 是 DeepSeek Harness 的手机端</b>，把整台主机的对话、插件和工具装进一台 Android 手机里，离线也能接着干活。</p>
+    <p>这一版由钟灵软件设计局重新编译打包：<b>预装 local-marvis 0.9.0 插件</b>，图片直接传给模型，上游不收图时自动退回视觉槽位；更新检查已关闭，装好什么样就一直什么样。</p>
+  </section>
+
+  <section class="card tight">
+    <a class="row" href="https://beihai000503.github.io/zhongling-site/" target="_blank" rel="noopener">
+      <span class="ic peach">✦</span>
+      <span class="txt">
+        <span class="t">个人主页</span>
+        <span class="d">beihai000503.github.io/zhongling-site</span>
+      </span>
+      <span class="chev">›</span>
+    </a>
+    <a class="row" href="https://github.com/beihai000503/dsh-go-marvis" target="_blank" rel="noopener">
+      <span class="ic green">▤</span>
+      <span class="txt">
+        <span class="t">本项目的仓库</span>
+        <span class="d">dsh-go-marvis · 打包说明与发布</span>
+      </span>
+      <span class="chev">›</span>
+    </a>
+    <a class="row" href="https://github.com/ccchlmneyyy" target="_blank" rel="noopener">
+      <span class="ic blue">◇</span>
+      <span class="txt">
+        <span class="t">DSH 鱼 Go 原作者</span>
+        <span class="d">ccchlmneyyy · 开源许可随原项目</span>
+      </span>
+      <span class="chev">›</span>
+    </a>
+  </section>
+
+  <section class="card">
+    <h2>作者</h2>
+    <div class="author">
+      <div>
+        <div class="n">钟灵软件设计局</div>
+        <div class="p">钟灵航空工业与软件集团 · 软件部门</div>
+        <div class="y">民国 115 年</div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <!-- 钟灵软件设计局 字标（已转曲，浅色版） -->
+    <div class="brandmark"><img class="brandmark-img" src="logo-zhongling-light.png" width="214" height="42" alt="钟灵软件设计局"></div>
+    <!-- /字标 -->
+    本项目遵循原项目的开源许可<br>
+    手机端由钟灵软件设计局维护
+  </footer>
+
+</div>
+</body>
+</html>

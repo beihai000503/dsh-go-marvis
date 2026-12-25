@@ -452,6 +452,29 @@ body { padding-bottom: var(--sab, env(safe-area-inset-bottom)); }
 
 .bottom-gap { height: 28px; }
 
+/* ---------- 署名（钟灵软件设计局） ---------- */
+/* 放在整页最下面，色淡一档当落款用；深浅两版图，跟着 data-theme 换。 */
+
+.zl-sign {
+  margin: 26px 0 2px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.zl-lockup {
+  width: 172px;
+  height: auto;
+  display: block;
+  opacity: .84;
+}
+
+.zl-on-dark { display: none; }
+:root[data-theme="dark"] .zl-on-light { display: none; }
+:root[data-theme="dark"] .zl-on-dark { display: block; }
+
 /* ---------- 下拉刷新 ---------- */
 
 /* ---------- 状态栏垫层 ---------- */

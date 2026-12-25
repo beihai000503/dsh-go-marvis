@@ -1,4 +1,4 @@
-﻿// 设备指纹 —— qimei36 与 uskey 出票（2026-12-18 之后唯一能过风控的本地路径）
+// 设备指纹 —— qimei36 与 uskey 出票（2026-12-18 之后唯一能过风控的本地路径）
 //
 // 上游 `/v1/chat/completions` 会校验 `Ual-Access-MarvisExt.uskey` 是否按**本次请求上下文**
 // （busInfo：conv / resp / scene / model / nonce / originOpenID）现签：
@@ -7,9 +7,15 @@
 //   · 只认 local-uskey.js 这份 504 字符的（MiraiHub 算法，与 uskey_local.py 逐字节一致）。
 //
 // qimei36 必须 36 hex、**而且必须是 Beacon 真的发过的值**：随手编一个 36 hex 也是
-// 4100404（2026-12-19 实测：随机值三次全 403，换成真值立刻 200）。手机上拿不到
-// Marvis 客户端的数据，所以可以自带一份真值（qimei36.default.txt，可选，见同名 .example），首次运行时
-// 落到 $DSH_HOME/marvis-mobile/qimei36.txt；用户自己放的值优先，不覆盖。
+// 4100404（2026-12-19 实测：随机值三次全 403，换成真值立刻 200）。
+//
+// 0.9.2 起这条收紧：**一枚值只在取它的那台设备上算数**。
+//   · 盘上那枚落盘时记下 `qimei36.txt.origin`（就是 process.platform）；
+//   · 系统和本机对不上（比如 Windows 上取的、拿到 Linux 的容器里用）就不认，跳过；
+//   · 没有 origin 的旧文件只在 win32 上沿用（桌面上那枚历史值），Linux/Android 上不认
+//     —— 手机装上就该是「没有指纹」，而不是偷偷用电脑那枚。
+// 要真能让手机聊起来，只能靠「鱼登录」把**这台手机自己的**那枚交过来（setQimei36，
+// 打 user 标记，落盘时也记 origin）。
 
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
@@ -46,6 +52,36 @@ function generatedMarkFile() {
   return `${qimeiFile()}.generated`
 }
 
+/** 这枚值是在哪种系统上取的（win32 / linux / darwin）。老文件没有这一份。 */
+function originFile() {
+  return `${qimeiFile()}.origin`
+}
+
+function originOf() {
+  try {
+    return fs.readFileSync(originFile(), "utf8").trim()
+  } catch {
+    return ""
+  }
+}
+
+/** 本机平台标记 */
+function platformTag() {
+  return String(process.platform)
+}
+
+/**
+ * 盘上那枚是不是本机取的？
+ *
+ * 有 origin：逐字比。没有 origin：只在 win32 上认（0.9.1 及以前的桌面值都没记
+ * origin）；手机上那种「跟着包装进来」的同名文件一律不认。
+ */
+function diskBelongsToThisDevice() {
+  const origin = originOf()
+  if (origin !== "") return origin === platformTag()
+  return platformTag() === "win32"
+}
+
 /** sidecar 里写的是什么：generated / ours / user / 空（没有标记） */
 function markerOf() {
   try {
@@ -75,6 +111,8 @@ function writeToDisk(file, value, mark) {
     // 标记写 "ours"：这个文件是我们放的（自带真值），不是用户手填的。
     // 0.8.0 及以前只写文件、不写标记，那种「无标记的旧文件」按我们的处理。
     fs.writeFileSync(generatedMarkFile(), mark, "utf8")
+    // 记下这枚值是在哪种系统上取的，换个系统就不认（见 diskBelongsToThisDevice）
+    fs.writeFileSync(originFile(), platformTag(), "utf8")
   } catch {
     /* 落盘失败就用内存里的，本次运行不受影响 */
   }
@@ -83,15 +121,19 @@ function writeToDisk(file, value, mark) {
 /**
  * 设备 qimei36（36 hex）。
  *
- * 顺序：MARVIS_QIMEI36 → **外部送进来的值（user 标记）** → 插件自带真值 → 盘上已有的值 → 现场生成。
+ * 顺序：MARVIS_QIMEI36 → **外部送进来的值（user 标记）** → 盘上已有的值 →
+ * 插件自带真值（只在上面都没有时兜底）→ 现场生成。
  *
- * 为什么自带真值优先：0.8.0 在手机上现场生成过一个假值，那个值换来的是 403；
- * 升级后必须把它顶掉，否则用户的手机永远连不上。sidecar 标记用来记住
- * 「这文件是我们放的」，用户真要自己填，把标记（`qimei36.txt.generated`）删掉即可。
+ * 为什么 user 排第二：0.8.4 起「鱼登录」可以把手机上的 qimei36 一起交过来
+ * （`setQimei36`），那是比盘上任何死值都新的东西。
  *
- * 为什么 user 标记要排第二：0.8.4 起「鱼登录」可以把手机上的 qimei36 一起交过来
- * （`setQimei36`），那是比包内死值更新的东西。只认带 `user` 标记的文件，
- * 这样自带真值仍然能顶掉 0.8.0 留下的假值，两者不打架。
+ * 为什么自带真值降到「兜底」：0.9.1 及以前它排第一，只要包里有值就顶掉盘上的，
+ * 手机于是永远在用电脑那枚（2026-12-25 查出来的那个 403 就是这么来的）。现在它
+ * 只在盘上没有可用值时出场，并且**仍然负责顶掉 0.8.0 留下的那个现场生成的假值**。
+ *
+ * 为什么「别的设备带过来的值」不直接丢掉：丢掉就只剩现场生成，那一枚上游**必拒**
+ * （4100404）。所以照用，但 origin 对不上时把来源标成 inherited，面板上如实写
+ * 「电脑端带过来的」——让人知道该换，而不是让人连不上。
  */
 export function qimei36() {
   if (qimeiCache !== null) return qimeiCache
@@ -105,21 +147,30 @@ export function qimei36() {
   const file = qimeiFile()
   const onDisk = readHex(file)
   const bundled = readHex(BUNDLED)
+  const mark = markerOf()
 
-  if (onDisk !== "" && markerOf() === USER_MARK) {
+  if (onDisk !== "" && mark === USER_MARK) {
     qimeiCache = onDisk
     return qimeiCache
   }
 
-  if (bundled !== "" && onDisk !== bundled) {
+  // 0.8.0 现场生成过假值：有真值就把它顶掉
+  if (onDisk !== "" && mark === "generated" && bundled !== "") {
     writeToDisk(file, bundled, "ours")
     qimeiCache = bundled
     return qimeiCache
   }
 
   if (onDisk !== "") {
-    if (bundled !== "") writeToDisk(file, onDisk, "ours")
+    if (originOf() === "") writeToDisk(file, onDisk, mark === "generated" ? "generated" : "ours")
     qimeiCache = onDisk
+    return qimeiCache
+  }
+
+  // 盘上是别的设备带过来的值（或者压根没有）→ 先看包内兜底
+  if (bundled !== "") {
+    writeToDisk(file, bundled, "ours")
+    qimeiCache = bundled
     return qimeiCache
   }
 
@@ -149,7 +200,7 @@ export function setQimei36(value) {
 /**
  * 现在用的是哪一份、从哪来的 —— 面板/诊断用。
  *
- * @returns {{ value: string, source: "env" | "user" | "bundled" | "generated" | "disk" }}
+ * @returns {{ value: string, source: "env" | "user" | "bundled" | "generated" | "disk" | "inherited" }}
  */
 export function qimei36Info() {
   const value = qimei36()
@@ -157,6 +208,11 @@ export function qimei36Info() {
   if (/^[0-9a-f]{36}$/.test(env) && env === value) return { value, source: "env" }
   const mark = markerOf()
   if (mark === USER_MARK) return { value, source: "user" }
+
+  // origin 记着这枚值是在哪种系统上取的；跟当前平台对不上 = 别的设备带过来的。
+  const origin = originOf()
+  if (origin !== "" && origin !== platformTag()) return { value, source: "inherited" }
+
   if (readHex(BUNDLED) === value) return { value, source: "bundled" }
   if (mark === "generated") return { value, source: "generated" }
   return { value, source: "disk" }
