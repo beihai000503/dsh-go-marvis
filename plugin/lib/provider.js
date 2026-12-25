@@ -9,9 +9,11 @@ import { DEFAULT_MODEL, canonicalModelId, models } from "./marvis/consts.js"
 import { CHAT_URL, llmHeaders } from "./marvis/protocol.js"
 import { ensureAccount } from "./marvis/auth.js"
 import { markChannelBad, markChannelOk } from "./marvis/channel.js"
+import { qimei36Info, qimeiFile } from "./marvis/fingerprint.js"
 import { disableNativeImages, hydrateMessages, nativeImagesEnabled } from "./native-images.js"
 import { pathifyMessages } from "./pathify.js"
 import { ROUTE, ROUTE_LABEL } from "./route.js"
+import { writeFileSync } from "node:fs"
 
 export { ROUTE, ROUTE_LABEL }
 
@@ -394,6 +396,78 @@ function classifyFailure(status, text) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** 打码：只留头四位尾两位，够认出「是不是同一枚」，又不怕截图外流。 */
+function mask(value) {
+  const s = String(value ?? "")
+  if (s === "") return ""
+  return s.length <= 8 ? "***" : `${s.slice(0, 4)}…${s.slice(-2)}`
+}
+
+/**
+ * 403 这类「上游只回一句非法请求」的拒绝，靠话术查不出东西。
+ * 把这一轮的请求/回包原样留一份：落一份 json 到指纹旁边，再往报错尾巴上
+ * 挂一小段摘要——手机上翻不了文件，截个图就能对着数据说。
+ */
+function recordFailure({ status, text, headers, requestHeaders, requestBody, payload, account, slot }) {
+  const h = (name) => {
+    try {
+      return String(headers?.get?.(name) ?? "")
+    } catch {
+      return ""
+    }
+  }
+  const info = (() => {
+    try {
+      return qimei36Info()
+    } catch {
+      return { value: "", source: "" }
+    }
+  })()
+  const safeHeaders = {}
+  for (const [key, value] of Object.entries(requestHeaders ?? {})) {
+    safeHeaders[key] = /token|qimei|guid|sign/i.test(key) ? mask(value) : String(value)
+  }
+  const messages = Array.isArray(payload?.messages) ? payload.messages : []
+  const system = messages.find((m) => m?.role === "system")
+  const tools = Array.isArray(payload?.tools) ? payload.tools : []
+  const systemBytes = typeof system?.content === "string" ? system.content.length : 0
+  const reply = String(text ?? "")
+  const record = {
+    at: new Date().toISOString(),
+    status,
+    requestId: h("x-request-id") || h("x-ds-request-id") || h("x-tt-logid") || h("x-trace-id"),
+    server: h("server"),
+    contentType: h("content-type"),
+    model: slot,
+    reqBytes: String(requestBody ?? "").length,
+    systemBytes,
+    messageCount: messages.length,
+    toolCount: tools.length,
+    toolNames: tools.map((t) => t?.function?.name ?? t?.name ?? "?").slice(0, 60),
+    systemHead: typeof system?.content === "string" ? system.content.slice(0, 3000) : "",
+    qimei36: info.value,
+    qimeiSource: info.source,
+    guid: mask(account?.guid),
+    openid: mask(account?.openid),
+    requestHeaders: safeHeaders,
+    reply: reply.slice(0, 2000),
+    bodyHead: String(requestBody ?? "").slice(0, 3000),
+  }
+  try {
+    writeFileSync(qimeiFile().replace(/[^\\/]+$/, "") + "last-error.json", JSON.stringify(record, null, 2), "utf8")
+  } catch {
+    /* 盘上写不了就算了，摘要还在报错里 */
+  }
+  const head = reply.replace(/\s+/g, " ").slice(0, 200)
+  const g = mask(account?.guid) || "空"
+  const names = record.toolNames.slice(0, 8).join(",")
+  const residue = /deepseek harness/i.test(String(system?.content ?? "")) ? "有" : "无"
+  return `〔诊断〕HTTP ${status} · 请求 ${record.reqBytes}B（system ${systemBytes}B，tools ${tools.length} 个）`
+    + ` · 指纹 ${info.source || "?"} · guid ${g} · 残留Harness ${residue}`
+    + (names === "" ? "" : ` · tools: ${names}`)
+    + ` · 回包 ${head || "(空)"}`
+}
+
 /** 403/429/5xx 的退避重试次数（不含第一次）。风控多是瞬时的。 */
 const UPSTREAM_RETRIES = 2
 const UPSTREAM_BACKOFF_MS = [1200, 3200]
@@ -522,10 +596,68 @@ export class MarvisAdapter {
       return payload
     }
 
-    const body = JSON.stringify(buildBody(workingMessages))
+    const firstPayload = buildBody(workingMessages)
+    const body = JSON.stringify(firstPayload)
     let response = null
     let failure = null
     let lastStatus = 0
+
+    /** 每次重试都重算一遍：MarvisExt 里的 nonce 得是新的。 */
+    const requestHeaders = () => ({ ...llmHeaders(account, { model: slot }), accept: "text/event-stream" })
+
+    /** 把失败加上诊断尾巴（回包摘要 + 请求体大小 + 指纹来源）。 */
+    const withDiagnosis = (kind, resp, replyText, requestBody = body, payload = firstPayload) => {
+      const extra = recordFailure({
+        status: resp?.status ?? 0,
+        text: replyText,
+        headers: resp?.headers,
+        requestHeaders: requestHeaders(),
+        requestBody,
+        payload,
+        account,
+        slot,
+      })
+      return { ...kind, message: `${kind.message}\n${extra}` }
+    }
+
+    /**
+     * 403「非法请求」但请求头明明是通的（面板自检发一句 ping 能过）——
+     * 那就把 body 拆成两半各打一次：去掉 tools / 去掉 system。
+     * 两边都 403 说明跟这两样无关；哪边通了，锅就在哪边。
+     * 通了的那次立刻掐断流，不等它生成内容。
+     */
+    const bisect = async (payload) => {
+      const withoutTools = { ...payload }
+      delete withoutTools.tools
+      const withoutSystem = { ...payload }
+      if (Array.isArray(withoutSystem.messages)) {
+        withoutSystem.messages = withoutSystem.messages.filter((m) => m?.role !== "system")
+      }
+      const out = []
+      for (const [label, variant] of [["去 tools", withoutTools], ["去 system", withoutSystem]]) {
+        try {
+          const probe = await fetch(CHAT_URL, {
+            method: "POST",
+            headers: requestHeaders(),
+            body: JSON.stringify(variant),
+          })
+          if (probe.ok) {
+            try {
+              await probe.body?.cancel?.()
+            } catch {
+              /* 已经自己结束了 */
+            }
+            out.push(`${label}：通`)
+          } else {
+            const t = await probe.text().catch(() => "")
+            out.push(`${label}：${probe.status}${t.includes("4100406") ? "" : "?"}`)
+          }
+        } catch {
+          out.push(`${label}：断`)
+        }
+      }
+      return `〔分档〕${out.join(" ｜ ")}`
+    }
 
     // 403/429/5xx 退避重试：风控拒绝多半是瞬时的，隔一两秒再发通常就通了。
     // 每次重试都重新算一遍请求头，让 MarvisExt 里的 nonce 是新的。
@@ -533,7 +665,7 @@ export class MarvisAdapter {
       try {
         response = await fetch(CHAT_URL, {
           method: "POST",
-          headers: { ...llmHeaders(account, { model: slot }), accept: "text/event-stream" },
+          headers: requestHeaders(),
           body,
           signal: options.signal,
         })
@@ -546,7 +678,7 @@ export class MarvisAdapter {
 
       const text = await response.text().catch(() => "")
       lastStatus = response.status
-      failure = classifyFailure(response.status, text)
+      failure = withDiagnosis(classifyFailure(response.status, text), response, text)
       // 凭证过期重试也没用；参数不合法重试还是同一种错。
       if (!failure.retryable || attempt === UPSTREAM_RETRIES || options.signal?.aborted === true) break
       await sleep(UPSTREAM_BACKOFF_MS[attempt] ?? 3200)
@@ -564,7 +696,7 @@ export class MarvisAdapter {
         try {
           response = await fetch(CHAT_URL, {
             method: "POST",
-            headers: { ...llmHeaders(account, { model: slot }), accept: "text/event-stream" },
+            headers: requestHeaders(),
             body: JSON.stringify(buildBody(fallback)),
             signal: options.signal,
           })
@@ -579,7 +711,8 @@ export class MarvisAdapter {
           return
         }
         const text = await response.text().catch(() => "")
-        failure = classifyFailure(response.status, text)
+        const fallbackPayload = buildBody(fallback)
+        failure = withDiagnosis(classifyFailure(response.status, text), response, text, JSON.stringify(fallbackPayload), fallbackPayload)
       }
     }
 
@@ -587,7 +720,9 @@ export class MarvisAdapter {
       const kind = failure ?? { code: "SERVER", message: "上游拒绝了这一轮（拿不到响应）", markBad: false }
       // 只有真的凭证失效才把「鱼·导入凭证」露回来；403 风控不碰通道状态。
       if (kind.markBad === true) markChannelBad(kind.message)
-      yield { type: "finish", reason: { kind: "error", failure: { message: kind.message, code: kind.code } } }
+      // 网关说「非法请求」又不说哪儿非法：自己分一次档，把结论写进报错里
+      const extra = kind.code === "UPSTREAM_REJECTED" ? `\n${await bisect(firstPayload)}` : ""
+      yield { type: "finish", reason: { kind: "error", failure: { message: `${kind.message}${extra}`, code: kind.code } } }
       return
     }
     // 上游接了这轮对话，通道就是通的。

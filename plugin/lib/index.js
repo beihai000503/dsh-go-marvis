@@ -35,6 +35,7 @@ import {
 import { applyDefaultModel } from "./default-model.js"
 import { importActionListed, setImportActionVisible } from "./manifest-actions.js"
 import { applyMarvisProvider } from "./provider.js"
+import { selfCheck } from "./selfcheck.js"
 import { visionMode } from "./native-images.js"
 import { analyzeImages, latestAttachments, VISION_LABEL } from "./vision.js"
 import { installVisionBridge, installVisionPrompt } from "./vision-bridge.js"
@@ -43,6 +44,9 @@ import { installWebApi } from "./webapi.js"
 export const name = "local-marvis"
 
 const LOGIN_MARK = "marvis-login"
+
+/** 最近一次自检的结论（面板上那一行）。 */
+let selfCheckLine = ""
 
 function zh(event) {
   return !String(event?.locale ?? "").startsWith("en")
@@ -388,9 +392,10 @@ export function apply(ctx) {
       }
       if (parsed.guid === "") {
         // 凭证是绑设备 guid 发的：没有 guid 后面所有业务接口都会 -109，存下来也用不了。
+        const saw = parsed.code === undefined ? "剪贴板里那段凭证" : "剪贴板里是一段授权链接"
         return {
           toast: isZh
-            ? "缺设备 guid：请用「鱼登录」App 走一遍，别只粘链接"
+            ? `${saw}，没有设备 guid。回「鱼登录」点「再复制一次」，粘那个 {...} 的凭证`
             : "Missing device guid: use the Marvis Login app",
         }
       }
@@ -552,6 +557,7 @@ export function apply(ctx) {
             { type: "text", text: channelText(isZh), tone: ch.state === "bad" ? "danger" : "muted" },
             { type: "text", text: deviceText(isZh), tone: "muted" },
             { type: "text", text: visionText(isZh), tone: "muted" },
+            ...(selfCheckLine === "" ? [] : [{ type: "text", text: selfCheckLine, tone: "muted" }]),
             {
               type: "metric",
               label: isZh ? "可用 token" : "Available",
@@ -571,6 +577,7 @@ export function apply(ctx) {
               items: [
                 { label: isZh ? "刷新额度" : "Refresh", action: "refresh" },
                 { label: isZh ? "检查通道" : "Check", action: "probe", style: "plain" },
+                { label: isZh ? "上游自检" : "Self-check", action: "selfcheck", style: "plain" },
                 { label: isZh ? "换指纹" : "Device id", action: "fingerprint", style: "plain" },
                 { label: isZh ? "退出登录" : "Sign out", action: "signout", style: "plain" },
               ],
@@ -622,6 +629,15 @@ export function apply(ctx) {
             const c = await probeChannel()
             syncImport()
             return { toast: `${channelText(true)}`.slice(0, 40) }
+          },
+        }),
+        // 只带请求头、body 一句 ping：通了说明问题在 body，不通说明在账号/环境。
+        selfcheck: () => ({
+          pending: { label: "自检", timeoutMs: 30_000 },
+          result: async () => {
+            const { ok, line } = await selfCheck()
+            selfCheckLine = line
+            return { toast: ok ? "自检：接通了" : "自检：没通，看面板那一行", refresh: true }
           },
         }),
         // actions 的签名是 (scope, event)，event.value 才是 action.args 求值结果。
