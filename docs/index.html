@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -349,7 +349,7 @@ footer a{color:var(--primary)}
       <div class="actions">
         <a class="btn btn-filled" data-live-href href="https://github.com/beihai000503/dsh-go-marvis/releases/latest">
           <svg viewBox="0 0 24 24"><path d="M11 4h2v8h3.5L12 16.5 7.5 12H11V4zM5 18h14v2H5z"/></svg>
-          下载 <span data-live="tag-label">v2.1.2</span>
+           下载 <span data-live="tag-label">v2.2.0</span>
         </a>
         <a class="btn btn-tonal" href="https://github.com/beihai000503/dsh-go-marvis">
           <svg viewBox="0 0 24 24"><path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0L19.2 12l-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>
@@ -357,9 +357,9 @@ footer a{color:var(--primary)}
         </a>
       </div>
       <div class="facts">
-        <span class="chip">DSH Go <b data-live="dshgo">2.1.2</b></span>
-        <span class="chip">插件 <b data-live="plugin">0.9.0</b></span>
-        <span class="chip">登录 App <b data-live="login">1.7.0</b></span>
+         <span class="chip">DSH Go <b data-live="dshgo">2.2.0</b></span>
+         <span class="chip">插件 <b data-live="plugin">0.9.4</b></span>
+         <span class="chip">登录 App <b data-live="login">1.8.3</b></span>
         <span class="chip"><b>35</b> 项测试</span>
       </div>
     </div>
@@ -466,7 +466,7 @@ footer a{color:var(--primary)}
 
     <div class="rel reveal">
       <div class="rel-head">
-        <span class="rel-tag" id="relTag">v2.1.2</span>
+        <span class="rel-tag" id="relTag">v2.2.0</span>
         <span class="rel-meta" id="relMeta">正在问 GitHub…</span>
       </div>
       <div class="rel-list" id="relList">
@@ -548,7 +548,7 @@ tools\build-apk.cmd
       <div class="actions">
         <a class="btn btn-filled" data-live-href href="https://github.com/beihai000503/dsh-go-marvis/releases/latest">
           <svg viewBox="0 0 24 24"><path d="M11 4h2v8h3.5L12 16.5 7.5 12H11V4zM5 18h14v2H5z"/></svg>
-          下载 <span data-live="tag-label">v2.1.2</span>
+           下载 <span data-live="tag-label">v2.2.0</span>
         </a>
         <a class="btn btn-outlined" href="https://github.com/beihai000503/dsh-go-marvis">GitHub 仓库</a>
       </div>
@@ -734,6 +734,20 @@ tools\build-apk.cmd
       '<span class="rel-dot is-stale"></span>没能问到 GitHub（' + reason + "）";
     document.getElementById("relFoot").insertAdjacentHTML("afterbegin",
       '<span class="rel-dot is-stale"></span>下面是页面里写死的版本，可能已经不是最新的。<br>');
+    // 拉不到接口也别留一片空白：写死的这两行照样能点，指向 releases/latest
+    var latest = "https://github.com/beihai000503/dsh-go-marvis/releases/latest";
+    document.getElementById("relTag").textContent = "v2.2.0";
+    document.getElementById("relList").innerHTML =
+      '<div class="rel-row">' +
+        '<span class="rel-name">dsh-go-2.2.0-local-marvis-0.9.4-arm64.apk</span>' +
+        '<span class="rel-size">311.9 MB</span>' +
+        '<a class="rel-dl" href="' + latest + '">下载</a>' +
+      '</div>' +
+      '<div class="rel-row">' +
+        '<span class="rel-name">yulogin-1.8.3-zhongling.apk</span>' +
+        '<span class="rel-size">223 KB</span>' +
+        '<a class="rel-dl" href="' + latest + '">下载</a>' +
+      '</div>';
   }
 
   if (!window.fetch) {
