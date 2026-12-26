@@ -40,6 +40,20 @@ import { visionMode } from "./native-images.js"
 import { analyzeImages, latestAttachments, VISION_LABEL } from "./vision.js"
 import { installVisionBridge, installVisionPrompt } from "./vision-bridge.js"
 import { installWebApi } from "./webapi.js"
+import {
+  addEntry,
+  backupAll,
+  entries,
+  entryOf,
+  exportAll,
+  modeOf,
+  overview,
+  promoteToWorkspace,
+  remove,
+  saveText,
+  shortTime,
+  STORE_DIR,
+} from "./memory.js"
 
 export const name = "local-marvis"
 
@@ -742,6 +756,250 @@ export function apply(ctx) {
           markChannelBad("已退出登录")
           syncImport()
           return { toast: "已退出登录", refresh: true }
+        },
+      },
+    })
+
+    // 「鱼的记忆」——记的东西归 dsh-fish-memory 那个插件，这里只负责**看得见、改得动**。
+    // 手机 App 的设置页是 Flutter 画的，插件那套网页设置页在这儿根本不会出现，
+    // 所以入口只能是原生面板：一个页签 + 抽屉里一枚快捷方式 + 设置页一条。
+    const memPanel = { key: null, id: null, adding: false }
+
+    ctx.dshGo.panel("memory", {
+      view: (scope, caps) => {
+        const isZh = !String(caps?.locale ?? "").startsWith("en")
+        const t = (zh, en) => (isZh ? zh : en)
+
+        // 第三层之一：新加一条
+        if (memPanel.key !== null && memPanel.adding) {
+          return {
+            v: 2,
+            type: "stack",
+            title: t("加一条", "New memory"),
+            children: [
+              { type: "text", text: t("写它该记住的那句话。", "One sentence it should remember."), tone: "muted" },
+              {
+                type: "form",
+                submit: "add",
+                submitLabel: t("记下", "Add"),
+                children: [
+                  { type: "textField", label: t("正文", "Text"), bind: "data.form.text", multiline: true, maxLength: 2000, required: true },
+                  {
+                    type: "segmented",
+                    label: t("分量", "Weight"),
+                    bind: "data.form.imp",
+                    options: [
+                      { label: t("随口提过", "light"), value: "0.5" },
+                      { label: t("非常重要", "important"), value: "1" },
+                    ],
+                  },
+                ],
+              },
+              { type: "actions", items: [{ label: t("取消", "Cancel"), action: "cancel", style: "plain" }] },
+            ],
+          }
+        }
+
+        // 第三层之二：某一条的全文 + 改 + 删
+        if (memPanel.key !== null && memPanel.id !== null) {
+          const it = entryOf(memPanel.key, memPanel.id)
+          if (it !== null) {
+            const kind = it.category === "stable_profile" ? t("常驻的", "profile") : t("事儿", "event")
+            return {
+              v: 2,
+              type: "stack",
+              title: t("这一条", "One memory"),
+              children: [
+                { type: "text", text: `${shortTime(it.at)} · ${kind}${it.importance > 0 ? ` · 重要 ${it.importance}` : ""}`, tone: "muted" },
+                {
+                  type: "form",
+                  submit: "save",
+                  submitLabel: t("保存", "Save"),
+                  children: [
+                    { type: "textField", label: t("正文", "Text"), bind: "data.form.text", multiline: true, maxLength: 2000 },
+                  ],
+                },
+                { type: "confirm", id: "del", confirmLabel: t("删掉", "Delete"), cancelLabel: t("算了", "Keep") },
+                { type: "actions", items: [{ label: t("返回", "Back"), action: "back", style: "plain" }] },
+              ],
+            }
+          }
+        }
+
+        // 第二层：一本库里的条目
+        if (memPanel.key !== null) {
+          const list = entries(memPanel.key, 40).map((it) => ({
+            title: it.text.length > 40 ? `${it.text.slice(0, 40)}…` : it.text || t("（空）", "(empty)"),
+            subtitle: `${shortTime(it.at)}${it.category === "stable_profile" ? ` · ${t("常驻", "profile")}` : ""}`,
+            trailing: it.importance > 0 ? String(it.importance) : "",
+            action: { id: "item", args: { id: it.id } },
+          }))
+          return {
+            type: "stack",
+            title: t("鱼的记忆", "Fish memory"),
+            children: [
+              { type: "text", text: `${memPanel.key} · ${list.length} ${t("条", "rows")}`, tone: "muted" },
+              ...(list.length === 0
+                ? [{ type: "text", text: t("这本还是空的。", "Nothing here yet."), tone: "muted" }]
+                : [{ type: "list", items: list }]),
+              {
+                type: "actions",
+                items: [
+                  { label: t("加一条", "New"), action: "new" },
+                  { label: t("返回", "Back"), action: "back", style: "plain" },
+                ],
+              },
+            ],
+          }
+        }
+
+        // 第一层：全部库
+        const o = overview()
+        const mode = modeOf()
+        const rows = o.books.map((b) => ({
+          title: b.key.length > 22 ? `${b.key.slice(0, 22)}…` : b.key,
+          subtitle: b.lastAt === "" ? t("还没记过", "empty") : shortTime(b.lastAt),
+          trailing: `${b.count} ${t("条", "")}`.trim(),
+          action: { id: "open", args: { key: b.key } },
+        }))
+        return {
+          type: "stack",
+          title: t("鱼的记忆", "Fish memory"),
+          children: [
+            {
+              type: "callout",
+              tone: o.total === 0 ? "warn" : "good",
+              text: o.total === 0
+                ? t("一条都还没有。跟它聊几句，值得记的它自己会记。", "Empty. Chat a bit and it will remember.")
+                : t(`记着 ${o.total} 条，其中 ${o.stable} 条是常驻的。`, `${o.total} memories, ${o.stable} profile.`),
+            },
+            {
+              type: "keyValue",
+              items: [
+                [t("归类", "Grouping"), mode === "workspace" ? t("按工作区（跨会话）", "by workspace") : t("按会话", "per session")],
+                [t("库", "Store"), `${o.books.length} ${t("本", "files")}`],
+                [t("已删", "Deleted"), String(o.deleted)],
+                [t("最近一条", "Latest"), o.lastAt === "" ? "—" : shortTime(o.lastAt)],
+              ],
+            },
+            ...(mode === "workspace"
+              ? []
+              : [
+                  {
+                    type: "text",
+                    text: t(
+                      "现在按会话存：新开一个对话就是一本空库，它不记得刚才聊的。下面那一并会把它们并进本工作区的库，之后所有对话共用——旧库原样留着。",
+                      "Memories are per conversation right now, so a new chat starts empty. Merge puts them in one book for this workspace.",
+                    ),
+                    tone: "muted",
+                  },
+                  { type: "confirm", id: "join", confirmLabel: t("并成一份", "Merge"), cancelLabel: t("先这样", "Later") },
+                ]),
+            ...(rows.length === 0
+              ? []
+              : [{ type: "text", text: t("按会话分，点一行看里面记了什么", "One book per conversation · tap to open"), tone: "muted" },
+                 { type: "list", items: rows }]),
+            {
+              type: "actions",
+              items: [
+                { label: t("刷新", "Refresh"), action: "refresh" },
+                { label: t("备份", "Backup"), action: "backup", style: "plain" },
+                { label: t("导出到手机", "Export"), action: "export", style: "plain" },
+              ],
+            },
+            { type: "text", text: STORE_DIR, tone: "muted" },
+          ],
+        }
+      },
+      // 表单要的那份数据：选中哪条就把哪条的正文喂进去
+      data: (scope, emit) => {
+        if (memPanel.key !== null && memPanel.adding) {
+          emit({ form: { text: "", imp: "0.5" } })
+          return
+        }
+        if (memPanel.key !== null && memPanel.id !== null) {
+          const it = entryOf(memPanel.key, memPanel.id)
+          emit({ form: { text: it?.text ?? "" } })
+          return
+        }
+        emit({ form: { text: "" } })
+      },
+      actions: {
+        open: (_scope, event) => {
+          memPanel.key = String(event?.value?.key ?? "")
+          memPanel.id = null
+          memPanel.adding = false
+          return { refresh: true }
+        },
+        item: (_scope, event) => {
+          memPanel.id = String(event?.value?.id ?? "")
+          memPanel.adding = false
+          return { refresh: true }
+        },
+        // 「加一条」：同一个面板里换成表单，不跳页
+        new: () => {
+          if (memPanel.key === null) return { toast: "先选一本库" }
+          memPanel.id = null
+          memPanel.adding = true
+          return { refresh: true }
+        },
+        cancel: () => {
+          memPanel.adding = false
+          return { refresh: true }
+        },
+        add: (_scope, event) => {
+          if (memPanel.key === null) return { toast: "先选一本库" }
+          const values = event?.value?.values ?? {}
+          const text = String(values["data.form.text"] ?? "").trim()
+          if (text === "") return { toast: "正文空了，没记" }
+          const r = addEntry(memPanel.key, text, Number(values["data.form.imp"] ?? 0.5))
+          if (!r.ok) return { toast: r.message }
+          memPanel.adding = false
+          return { toast: "记下了", refresh: true }
+        },
+        back: () => {
+          if (memPanel.adding) memPanel.adding = false
+          else if (memPanel.id !== null) memPanel.id = null
+          else memPanel.key = null
+          return { refresh: true }
+        },
+        refresh: () => ({ refresh: true }),
+        // 改了正文：动之前 memory.js 会先把整本拷一份到 fish-memory-backup
+        save: (_scope, event) => {
+          if (memPanel.key === null || memPanel.id === null) return { toast: "没选哪一条" }
+          const text = String(event?.value?.values?.["data.form.text"] ?? "").trim()
+          if (text === "") return { toast: "正文空了，没存" }
+          const r = saveText(memPanel.key, memPanel.id, text)
+          if (!r.ok) return { toast: r.message }
+          return { toast: "改好了", refresh: true }
+        },
+        del: (_scope, event) => {
+          if (event?.value?.confirmed !== true) return { refresh: true }
+          if (memPanel.key === null || memPanel.id === null) return { toast: "没选哪一条" }
+          const r = remove(memPanel.key, memPanel.id)
+          if (!r.ok) return { toast: r.message }
+          memPanel.id = null
+          return { toast: "删了（收进「已删」，找得回来）", refresh: true }
+        },
+        backup: () => {
+          const r = backupAll()
+          return { toast: `${r.books} 本备份好了`, refresh: true }
+        },
+        // 并进工作区那一本，然后切成「按工作区」：从此新开对话也看得见
+        join: (_scope, event) => {
+          if (event?.value?.confirmed !== true) return { refresh: true }
+          const r = promoteToWorkspace()
+          if (!r.ok) return { toast: r.message }
+          const one = r.done[0]
+          const head = r.done.length > 1 ? `${r.done.length} 个工作区，头一个 ` : ""
+          return {
+            toast: `${head}${one.file}：并进 ${one.added} 条（重复 ${one.dup}），现共 ${one.total} 条`,
+            refresh: true,
+          }
+        },
+        export: () => {
+          const r = exportAll()
+          return { copy: r.dir, toast: `导出到 ${r.dir}` }
         },
       },
     })

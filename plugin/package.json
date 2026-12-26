@@ -1,6 +1,6 @@
 {
   "name": "local-marvis",
-  "version": "0.9.16",
+  "version": "0.9.19",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -79,6 +79,36 @@
             "session.tab",
             "features"
           ]
+        },
+        {
+          "id": "memory",
+          "title": {
+            "zh": "鱼的记忆",
+            "en": "Fish memory"
+          },
+          "icon": "book",
+          "placement": [
+            "session.tab",
+            "features",
+            "plugin"
+          ]
+        }
+      ],
+      "settings.items": [
+        {
+          "id": "memory-settings",
+          "group": "ai",
+          "kind": "panel",
+          "label": {
+            "zh": "鱼的记忆",
+            "en": "Fish memory"
+          },
+          "subtitle": {
+            "zh": "记着什么、改哪条、导出备份",
+            "en": "Browse, edit, export"
+          },
+          "icon": "book",
+          "panel": "memory"
         }
       ]
     }
