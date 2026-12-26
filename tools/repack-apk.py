@@ -19,18 +19,29 @@ import tarfile
 import time
 import zipfile
 
-# 2026-12-19 起打 2.1.2（引擎 dsh 0.3.0-rc.2 / 桥 0.4.0 / node 24.22.3）。
-# 换版本只动下面三个常量，其余逻辑与 1.1.0 时一致。
-APK_IN = os.environ.get("REPACK_APK_IN") or "dsh-go-arm64.apk"
+# 2026-12-19 起打 2.1.2，2026-12-26 起打 2.3.3（引擎 dsh 0.3.0-rc.2 / node 24.22.3）。
+# 换版本只动环境变量，其余逻辑与 1.1.0 时一致。
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-# 三处都能用环境变量改：
-#   REPACK_APK_IN   官方 DSH Go APK（不预装插件的那份）
-#   MVM_PLUGIN_DIR  插件目录，默认就是本仓的 plugin/
-#   MVM_OUT_DIR     产物目录，默认本仓 dist/
+APK_IN = os.environ.get("REPACK_APK_IN") or os.path.join(REPO_ROOT, "dsh-go-arm64.apk")
 PLUGIN_DIR = os.environ.get("MVM_PLUGIN_DIR") or os.path.join(REPO_ROOT, "plugin")
+# 每个插件一条：(patch 里的 id, rootfs 内目录名, 本地目录, 包内入口, patch 里那句注释)
+PLUGIN_SPECS = [
+    (
+        "local-marvis",
+        "local-marvis",
+        PLUGIN_DIR,
+        "lib/index.js",
+        "    # 腾讯的鱼（Marvis）：手机上 QQ/微信 登录后走 DeepSeek 网关，面板在「全部功能」。\n",
+    ),
+]
+# 额外插件（可选，0.9.19 起）：MVM_EXTRA_PLUGINS="id=/绝对目录=包内入口;id2=/绝对目录=入口"
+# 例：MVM_EXTRA_PLUGINS="memory=/path/to/dsh-fish-memory=lib/index.js"
+for _item in filter(None, (x.strip() for x in os.environ.get("MVM_EXTRA_PLUGINS", "").split(";"))):
+    _pid, _dir, _main = _item.split("=", 2)
+    _mount = os.path.basename(_dir.rstrip("\\/")) or _pid
+    PLUGIN_SPECS.append((_pid, _mount, _dir, _main, f"    # 额外插件：{_pid}\n"))
 OUT_DIR = os.environ.get("MVM_OUT_DIR") or os.path.join(REPO_ROOT, "dist")
-APK_OUT = os.path.join(OUT_DIR, os.environ.get("REPACK_APK_OUT") or "dsh-go-2.1.2-fish-arm64.apk")
+APK_OUT = os.path.join(OUT_DIR, os.environ.get("REPACK_APK_OUT") or "dsh-go-marvis-arm64.apk")
 OUT_XZ = os.path.join(OUT_DIR, "rootfs-arm64-v8a.tar.xz")
 
 # 升级校验（app/android/.../runtime/RuntimeUpgradeCompatibility.kt）要求：
@@ -40,7 +51,6 @@ OUT_XZ = os.path.join(OUT_DIR, "rootfs-arm64-v8a.tar.xz")
 # 会被判 RuntimeUpgradeBlocked("manifest") → 通知「运行环境安装未完成」。
 PATCH_MEMBER = "etc/dsh-app/dsh-web.patch.yml"
 PATCH_RUNTIME = "etc/dsh-app/runtime.json"
-NEW_ROOT = "opt/dsh-go/local-marvis"
 BLOCK_PREFIX = "opt/dsh-go/"
 XZ_PRESET = 1
 
@@ -70,17 +80,21 @@ def clone_info(m, size=None):
 
 
 def patch_yaml(text):
-    if "local-marvis" in text:
+    rows = ""
+    for pid, mount, _local, main, comment in PLUGIN_SPECS:
+        if f"- id: {pid}\n" in text:
+            continue
+        rows += comment
+        rows += f"    - id: {pid}\n"
+        # ⚠ 这里必须是绝对路径：加载器把 name 当模块说明符，少了开头的 "/"
+        # 就会变成 "Cannot find package 'opt'"（2026-12-26 踩过，鱼和记忆一起掉线）。
+        rows += f"      name: /{BLOCK_PREFIX}{mount}/{main}\n"
+    if rows == "":
         return text
     needle = "    - id: dsh-go-bridge\n"
     if needle not in text:
         raise SystemExit("patch 文件里找不到 dsh-go-bridge 那一行，不敢瞎改")
-    add = (
-        "    # 腾讯的鱼（Marvis）：手机上 QQ/微信 登录后走 DeepSeek 网关，面板在「全部功能」。\n"
-        "    - id: local-marvis\n"
-        "      name: /opt/dsh-go/local-marvis/lib/index.js\n"
-    )
-    out = text.replace(needle, add + needle, 1)
+    out = text.replace(needle, rows + needle, 1)
     assert "\r" not in out
     return out
 
@@ -105,15 +119,19 @@ def patch_runtime_json(text, version):
 
 def collect_plugin():
     out = []
-    root = os.path.abspath(PLUGIN_DIR)
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames.sort()
-        filenames.sort()
-        rel = os.path.relpath(dirpath, root).replace("\\", "/")
-        prefix = NEW_ROOT if rel == "." else f"{NEW_ROOT}/{rel}"
-        out.append((prefix, None, True))
-        for fn in filenames:
-            out.append((f"{prefix}/{fn}", os.path.join(dirpath, fn), False))
+    for _pid, mount, local, _main, _comment in PLUGIN_SPECS:
+        root = os.path.abspath(local)
+        if not os.path.isdir(root):
+            raise SystemExit(f"插件目录不存在：{root}")
+        base = f"{BLOCK_PREFIX}{mount}"
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames.sort()
+            filenames.sort()
+            rel = os.path.relpath(dirpath, root).replace("\\", "/")
+            prefix = base if rel == "." else f"{base}/{rel}"
+            out.append((prefix, None, True))
+            for fn in filenames:
+                out.append((f"{prefix}/{fn}", os.path.join(dirpath, fn), False))
     return out
 
 
@@ -126,6 +144,11 @@ def plugin_digest():
     “已经装好了”，插件的改动永远进不去。所以号必须跟着插件内容走。
     """
     h = hashlib.sha256()
+    # 2026-12-26 补：patch 里那几行插入语句也算进去。只改插入位置/写法、插件文件
+    # 没变的时候指纹不变，手机就会认为 rootfs 没换、不重解——那次少写一个 "/"
+    # 的修正就是这么被吞掉的。
+    for pid, mount, _local, main, _comment in PLUGIN_SPECS:
+        h.update(f"INSERT\0{pid}\0/{BLOCK_PREFIX}{mount}/{main}\0".encode("utf-8"))
     for rel, abs_path, is_dir in plugin_files:
         h.update(rel.encode("utf-8"))
         h.update(b"\0D" if is_dir else b"\0F")
@@ -314,16 +337,22 @@ def main():
     with tarfile.open(OUT_XZ, mode="r:xz") as tf:
         names = tf.getnames()
         assert PATCH_MEMBER in names
-        assert f"{NEW_ROOT}/lib/index.js" in names
-        assert f"{NEW_ROOT}/package.json" in names
-        assert f"{NEW_ROOT}/lib/marvis/auth.js" in names
+        for pid, mount, _local, main, _comment in PLUGIN_SPECS:
+            root = f"{BLOCK_PREFIX}{mount}"
+            assert f"{root}/{main}" in names, f"{pid} 的入口 {root}/{main} 没进 tar"
+            assert f"{root}/package.json" in names, f"{pid} 的 package.json 没进 tar"
+        assert "opt/dsh-go/local-marvis/lib/marvis/auth.js" in names
         got = tf.extractfile(PATCH_MEMBER).read().decode("utf-8")
-        assert "local-marvis" in got and "\r" not in got
+        for pid, mount, _local, main, _comment in PLUGIN_SPECS:
+            assert f"- id: {pid}\n" in got, f"patch yml 里没插进 {pid}"
+            assert f"name: /{BLOCK_PREFIX}{mount}/{main}\n" in got
+        assert "\r" not in got
         i_bridge = max(i for i, n in enumerate(names) if n.startswith("opt/dsh-go/dsh-go-bridge"))
-        i_me = names.index(NEW_ROOT)
+        i_me = names.index(f"{BLOCK_PREFIX}{PLUGIN_SPECS[0][1]}")
         assert i_bridge < i_me, (i_bridge, i_me)
         # 插件整块连续排在一起
-        assert all(n.startswith(NEW_ROOT) for n in names[i_me:i_me + len(plug)]), "插件块被打断了"
+        roots = tuple(f"{BLOCK_PREFIX}{s[1]}" for s in PLUGIN_SPECS)
+        assert all(n.startswith(roots) for n in names[i_me:i_me + len(plug)]), "插件块被打断了"
         print("  回读校验 OK")
     print("  xz sha256:", xz_h.hexdigest())
 
