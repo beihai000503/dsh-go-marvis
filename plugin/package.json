@@ -1,6 +1,6 @@
 {
   "name": "local-marvis",
-  "version": "0.9.4",
+  "version": "0.9.16",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -39,9 +39,7 @@
       "en": "Marvis"
     },
     "icon": "featured",
-    "wants": [
-      "clipboard"
-    ],
+    "wants": ["clipboard", "draft"],
     "contributes": {
       "composer.actions": [
         {

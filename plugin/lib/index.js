@@ -47,9 +47,47 @@ const LOGIN_MARK = "marvis-login"
 
 /** 最近一次自检的结论（面板上那一行）。 */
 let selfCheckLine = ""
+/** 上一次自检通没通：null = 还没跑过（面板那行只在跑过之后出现） */
+let selfCheckOk = null
 
 function zh(event) {
   return !String(event?.locale ?? "").startsWith("en")
+}
+
+/**
+ * 这次点胶囊时能拿到的文字：先看剪贴板，再退回输入框里已经打好的字（draft）。
+ *
+ * 为什么要退：Android 13 之后只有「当前有输入焦点的应用」能读剪贴板，投屏、
+ * 通知栏、小窗一抢焦点，读出来就是空（2026-12-26 在小米 13 上实测：appops 里
+ * 连一条 READ_CLIPBOARD 记录都没有）。输入框里的字是 App 自己的状态，不受这条规矩管，
+ * 所以用输入法的「剪贴板」面板把凭证塞进输入框，再点胶囊，一样能进来。
+ *
+ * @returns {{ text: string, from: "clipboard" | "draft" | "" }}
+ */
+function sources(scope) {
+  return [String(scope?.clipboard ?? ""), String(scope?.draft ?? "")]
+}
+
+/**
+ * 两个来源都试，谁先认出来用谁。
+ *
+ * 只「先剪贴板、空了才看输入框」是不够的：剪贴板里往往还躺着上一次的凭证 JSON
+ * （认得出、但里面没有指纹），那样输入框里刚粘的指纹就永远轮不到。所以认不认得
+ * 由调用方判定，这里只把两个来源都交出去。
+ *
+ * @param {any} scope
+ * @param {(text: string) => string} pick 认出来就返回有用值，认不出返回 ""
+ * @returns {{ value: string, text: string, from: "clipboard" | "draft" | "" }}
+ */
+function firstMatch(scope, pick) {
+  const [clip, draft] = sources(scope)
+  for (const [text, from] of [[clip, "clipboard"], [draft, "draft"]]) {
+    if (text.trim() === "") continue
+    const value = pick(text)
+    if (value !== "") return { value, text, from }
+  }
+  const longest = clip.length >= draft.length ? clip : draft
+  return { value: "", text: longest, from: clip !== "" ? "clipboard" : draft !== "" ? "draft" : "" }
 }
 
 function fmt(n) {
@@ -187,6 +225,22 @@ function channelText(isZh) {
   return isZh ? "通道未检测" : "Channel unchecked"
 }
 
+/** 指纹来源的人话说法。面板和「鱼·指纹」的提示共用一张表，别各写各的。 */
+const ORIGIN_LABEL = {
+  env: ["环境变量", "env"],
+  user: ["「鱼登录」送来的", "from the login app"],
+  bundled: ["包内兜底（和电脑同一枚）", "bundled fallback (same as the desktop)"],
+  generated: ["本机生成（不可靠）", "generated locally (unreliable)"],
+  disk: ["盘上原样", "on disk"],
+  inherited: ["电脑端带过来的", "carried over from the desktop"],
+}
+
+function originLabel(source, isZh) {
+  const pair = ORIGIN_LABEL[source]
+  if (!pair) return String(source)
+  return isZh ? pair[0] : pair[1]
+}
+
 /**
  * 设备指纹现在用的是哪一份、打哪来的。
  *
@@ -196,14 +250,7 @@ function channelText(isZh) {
 function deviceText(isZh) {
   const info = qimei36Info()
   const short = `${info.value.slice(0, 6)}…${info.value.slice(-4)}`
-  const from = {
-    env: isZh ? "环境变量" : "env",
-    user: isZh ? "鱼登录送来的" : "from the login app",
-    bundled: isZh ? "包里自带" : "bundled",
-    generated: isZh ? "本机生成（不可靠）" : "generated locally (unreliable)",
-    disk: isZh ? "盘上原样" : "on disk",
-    inherited: isZh ? "电脑端带过来的" : "carried over from the desktop",
-  }[info.source] ?? info.source
+  const from = originLabel(info.source, isZh)
   return isZh ? `设备指纹 ${short} · ${from}` : `Device id ${short} · ${from}`
 }
 
@@ -377,25 +424,45 @@ export function apply(ctx) {
     /** 导入凭证的处理函数。通道好用的时候它会被撤掉，胶囊也就跟着藏起来。 */
     const onImport = (scope, event) => {
       const isZh = zh(event)
-      const parsed = parseClipboard(scope.clipboard)
+      // 两个来源各管一半：剪贴板里常躺着旧凭证，输入框里可能是刚粘的指纹。
+      // 所以指纹从两边都翻（谁先认出 36 位用谁），账号取第一个认得出的凭证。
+      const [clip, draft] = sources(scope)
+      const qimeiHit = findQimeiIn(clip) || findQimeiIn(draft)
+      if (qimeiHit !== "") setQimei36(qimeiHit)
+
+      const parsedClip = parseClipboard(clip)
+      const parsedDraft = parseClipboard(draft)
+      const parsed = parsedClip ?? parsedDraft
+      const from = parsedClip !== null ? "clipboard" : "draft"
+
       if (parsed === null) {
-        return { toast: isZh ? "剪贴板里没有授权码" : "No auth code on the clipboard" }
+        const clipLen = clip.length + draft.length
+        // 把实况一起报出来：空、还是有东西但不认得 —— 这两种病不一样
+        return {
+          toast: isZh
+            ? (clipLen === 0
+              ? "剪贴板和输入框都是空的：去「鱼登录」点复制，或者把凭证粘进输入框再点这里"
+              : `剪贴板 ${clip.length} 字 + 输入框 ${draft.length} 字，都不认得：${(clip || draft).slice(0, 40)}`)
+            : `Nothing usable: ${clipLen} chars`,
+        }
       }
       // 指纹先落地：它跟账号无关，账号那次失败了指纹也该留下
       if (parsed.qimei !== undefined && parsed.qimei !== "") setQimei36(parsed.qimei)
       if (parsed.direct === undefined && parsed.code === undefined) {
-        // 剪贴板里只有一枚指纹
+        // 只有一枚指纹
         return {
-          toast: isZh ? "设备指纹记下了，账号还是原来那个" : "Device id saved",
+          toast: isZh
+            ? `设备指纹记下了（${from === "draft" ? "取自输入框" : "取自剪贴板"}），账号还是原来那个`
+            : "Device id saved",
           copy: parsed.qimei,
         }
       }
       if (parsed.guid === "") {
         // 凭证是绑设备 guid 发的：没有 guid 后面所有业务接口都会 -109，存下来也用不了。
-        const saw = parsed.code === undefined ? "剪贴板里那段凭证" : "剪贴板里是一段授权链接"
+        const saw = parsed.code === undefined ? "那段凭证" : "那段授权链接"
         return {
           toast: isZh
-            ? `${saw}，没有设备 guid。回「鱼登录」点「再复制一次」，粘那个 {...} 的凭证`
+            ? `${from === "draft" ? "输入框" : "剪贴板"}里的${saw}没有设备 guid。回「鱼登录」点「再复制一次」，粘那个 {...} 的凭证`
             : "Missing device guid: use the Marvis Login app",
         }
       }
@@ -511,12 +578,18 @@ export function apply(ctx) {
      */
     ctx.dshGo.on("fingerprint", (scope, event) => {
       const isZh = zh(event)
-      const hit = findQimeiIn(scope?.clipboard)
+      const { value: hit, text: source, from } = firstMatch(scope, findQimeiIn)
       if (hit === "") {
+        // 没有可换的值时，最想知道的其实是「现在手上是哪一枚」——直接把那行摆出来，
+        // 别只说「都是空的」让人回去翻面板。
+        const now = qimei36Info()
+        const short = `${now.value.slice(0, 6)}…${now.value.slice(-4)}`
         return {
           toast: isZh
-            ? "剪贴板里没有 36 位的设备指纹：先在「鱼登录」复制一份凭证过来"
-            : "No 36-hex device id on the clipboard",
+            ? (source === ""
+              ? `现在用的是 ${short} · ${originLabel(now.source, true)}；剪贴板和输入框里都没有 36 位可换`
+              : `${from === "draft" ? "输入框" : "剪贴板"}里没有 36 位指纹（这段 ${source.length} 字）；现在用的是 ${short}`)
+            : "No 36-hex device id",
         }
       }
       const value = setQimei36(hit)
@@ -557,7 +630,9 @@ export function apply(ctx) {
             { type: "text", text: channelText(isZh), tone: ch.state === "bad" ? "danger" : "muted" },
             { type: "text", text: deviceText(isZh), tone: "muted" },
             { type: "text", text: visionText(isZh), tone: "muted" },
-            ...(selfCheckLine === "" ? [] : [{ type: "text", text: selfCheckLine, tone: "muted" }]),
+            ...(selfCheckLine === ""
+              ? []
+              : [{ type: "text", text: selfCheckLine, tone: selfCheckOk === false ? "danger" : "muted" }]),
             {
               type: "metric",
               label: isZh ? "可用 token" : "Available",
@@ -578,6 +653,7 @@ export function apply(ctx) {
                 { label: isZh ? "刷新额度" : "Refresh", action: "refresh" },
                 { label: isZh ? "检查通道" : "Check", action: "probe", style: "plain" },
                 { label: isZh ? "上游自检" : "Self-check", action: "selfcheck", style: "plain" },
+                { label: isZh ? "剪贴板自检" : "Clipboard", action: "clipcheck", style: "plain" },
                 { label: isZh ? "换指纹" : "Device id", action: "fingerprint", style: "plain" },
                 { label: isZh ? "退出登录" : "Sign out", action: "signout", style: "plain" },
               ],
@@ -626,19 +702,28 @@ export function apply(ctx) {
         probe: () => ({
           pending: { label: "查通道", timeoutMs: 20_000 },
           result: async () => {
+            const t0 = Date.now()
             const c = await probeChannel()
+            const secs = ((Date.now() - t0) / 1000).toFixed(1)
             syncImport()
-            return { toast: `${channelText(true)}`.slice(0, 40) }
+            // 额度查询本来就是真请求：把耗时也带上，快慢一眼看得出来
+            return { toast: `${channelText(true)} · 查了 ${secs}s`.slice(0, 60) }
           },
         }),
-        // 只带请求头、body 一句 ping：通了说明问题在 body，不通说明在账号/环境。
+        // 真发一句话（就一个 0）过去，等它回字：回字就是通，没回就是不通，
+        // 顺便把首字时间量出来——「接通了」这种话不直观，回没回字才直观。
         selfcheck: () => ({
           pending: { label: "自检", timeoutMs: 30_000 },
           result: async () => {
-            const { ok, line } = await selfCheck()
+            const { ok, line } = await selfCheck("0")
+            selfCheckOk = ok
             selfCheckLine = line
-            return { toast: ok ? "自检：接通了" : "自检：没通，看面板那一行", refresh: true }
+            return { toast: line.slice(0, 80), refresh: true }
           },
+        }),
+        // 面板这条读不到剪贴板（wants 只管胶囊），所以只报结论、请人去胶囊那边点
+        clipcheck: () => ({
+          toast: "剪贴板只有输入框上方那枚胶囊读得到：点「鱼·导入凭证」，它会说里面有几千字还是空的",
         }),
         // actions 的签名是 (scope, event)，event.value 才是 action.args 求值结果。
         switch: (_scope, event) => {

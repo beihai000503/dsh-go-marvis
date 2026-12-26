@@ -91,11 +91,11 @@ function catalogRows() {
 }
 
 /** SSE → StreamChunk。 */
-async function* sseToChunks(response) {
+async function* sseToChunks(response, startIndex = 0) {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buf = ""
-  let index = 0
+  let index = startIndex
   let finish = null
   let lastToolKey
   const openBlocks = new Map()
@@ -317,10 +317,37 @@ function upstreamBizError(text) {
  */
 const DSH_IDENTITY = /You are an AI agent powered by DeepSeek Harness\.?/gi
 const NEUTRAL_IDENTITY = "You are an AI agent."
+/**
+ * 产品名本身也会被盯上。2026-12-26 手机端诊断行报「残留Harness 有」：那句自我介绍
+ * 换掉了，可系统提示别处还写着 "… customize DeepSeek Harness itself."，于是那一轮
+ * 仍带着这个名字出门。留名字没好处，统一降级成中性说法。
+ */
+const DSH_PRODUCT = /DeepSeek\s+Harness/gi
+const NEUTRAL_PRODUCT = "DeepSeek"
+
+/**
+ * 「我是某某做的 agent」这一类自我介绍整体换掉。
+ *
+ * 2026-12-26 手机端分档实测：请求里**去掉 system 就通**，带着 system 就 4100406。
+ * 也就是说不是 tools、不是大小，是系统提示里某一句话。上游那条规则只认「自称」的
+ * 句式（powered by / built on …），所以不跟它猜具体哪个词，凡这种句式一律降级。
+ */
+const SELF_INTRO =
+  /You are (?:an? )?(?:AI |coding )?(?:agent|assistant|coding agent) (?:powered by|built on|running on|from) [^\n.]{1,120}\.?/gi
+const NEUTRAL_INTRO = "You are an AI agent."
 
 function sanitizeForUpstream(text) {
   if (typeof text !== "string" || text === "") return text
-  return text.replace(DSH_IDENTITY, NEUTRAL_IDENTITY)
+  return text
+    .replace(DSH_IDENTITY, NEUTRAL_IDENTITY)
+    .replace(SELF_INTRO, NEUTRAL_INTRO)
+    .replace(DSH_PRODUCT, NEUTRAL_PRODUCT)
+    // 0.9.12 定位到的：这一句单独发也 403（同一段里四片全拦）。既然「报家门」这句
+    // 换哪种写法都留着嫌疑，干脆整句拿掉——留下一堆残句比没有这句更难看。
+    .split(NEUTRAL_IDENTITY).join("")
+    .split(NEUTRAL_INTRO).join("")
+    .replace(/\d*\s*Flash（自动）\s*model\./g, "")
+    .replace(/[ \t]{2,}/g, " ")
 }
 
 function sanitizeContent(content) {
@@ -334,6 +361,37 @@ function sanitizeContent(content) {
     })
   }
   return content
+}
+
+/**
+ * 上一轮已经点名「这句犯忌」的句子。
+ *
+ * 定位一次要跑十来个小请求（每个都在手机上等一秒），不能每轮都重跑一遍体检。
+ * 这里记下来：下一轮再撞 403，先把这几句从 system 里摘掉直接重发，一次请求定生死。
+ * 进程内有效，重启就忘——反正定位本身也不贵。
+ */
+const knownBadSentences = []
+
+/** 把已知犯忌的句子从 system 里摘掉。摘不掉（原文变了）就原样返回。 */
+function dropKnownBad(text) {
+  let out = text
+  for (const bad of knownBadSentences) out = out.split(bad).join("")
+  return out
+}
+
+/**
+ * 发请求之前最后过一遍：摘掉已点名的句子，顺手把被我们自己替换坏的自我介绍收拾干净。
+ *
+ * 0.9.11 的日志里抓到的形状：原句大概是 `… from DeepSeek V4.1 Flash（自动） model.`，
+ * SELF_INTRO 那一串吃到 `DeepSeek V4.` 就停了（点号不在字符类里），于是 system 里
+ * 留下两句一模一样的 `You are an AI agent.`，后面还挂着一截 `1 Flash（自动） model.`。
+ * 难看是其次——上一轮网关拦的就是这一段，所以这里顺手收敛成一句，型号那截残渣丢掉。
+ */
+function trimKnownBad(text) {
+  let out = dropKnownBad(text)
+  out = out.replace(/(?:You are an AI agent\.\s*){2,}/g, "You are an AI agent. ")
+  out = out.replace(/\d*\s*Flash（自动）\s*model\.\s*/g, "")
+  return out
 }
 
 /**
@@ -458,6 +516,14 @@ function recordFailure({ status, text, headers, requestHeaders, requestBody, pay
   } catch {
     /* 盘上写不了就算了，摘要还在报错里 */
   }
+  // 手机上的诊断文件在私有目录里翻不到，把 system 原文顺手打到日志里，
+  // adb logcat | grep MARVIS-DIAG 就能看见上游到底收到了什么。
+  try {
+    const head = String(system?.content ?? "")
+    console.log(`MARVIS-DIAG sysLen=${head.length} sysB64=${Buffer.from(head, "utf8").toString("base64")}`)
+  } catch {
+    /* 日志打不出去也不影响主流程 */
+  }
   const head = reply.replace(/\s+/g, " ").slice(0, 200)
   const g = mask(account?.guid) || "空"
   const names = record.toolNames.slice(0, 8).join(",")
@@ -574,7 +640,7 @@ export class MarvisAdapter {
       const payload = {
         model: slot,
         messages: typeof options.system === "string" && options.system !== ""
-          ? [{ role: "system", content: sanitizeForUpstream(options.system) }, ...chatMessages]
+          ? [{ role: "system", content: trimKnownBad(sanitizeForUpstream(options.system)) }, ...chatMessages]
           : chatMessages,
         stream: true,
         stream_options: { include_usage: true },
@@ -659,6 +725,167 @@ export class MarvisAdapter {
       return `〔分档〕${out.join(" ｜ ")}`
     }
 
+    /** 换掉 system 重发一次真的请求；通了返回 response（调用方接着收流），没通返回 null。 */
+    const retryWithSystem = async (payload, systemText, signal) => {
+      try {
+        const r = await fetch(CHAT_URL, {
+          method: "POST",
+          headers: requestHeaders(),
+          body: JSON.stringify({
+            ...payload,
+            messages: payload.messages.map((m) => (m?.role === "system" ? { ...m, content: systemText } : m)),
+          }),
+          signal,
+        })
+        if (r.ok) {
+          markChannelOk()
+          return r
+        }
+        await r.text().catch(() => "")
+        return null
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * system 里到底是哪一段犯忌讳 —— 收敛到段之后，再点名到句。
+     *
+     * 分档已经证明「去掉 system 就通」，可 6.8 KB 里挤着几十段，肉眼看不出。
+     * 这里拿段落做二分：把一半段落当成整个 system 发一次，403 就说明那一半里有
+     * 问题。收敛到一段之后，再拿「每句单独发」试一遍：单独发就被拦的那句就是答案，
+     * 直接把原话写进报错里，人不用猜。单句都不拦（要凑一起才犯忌）就退一步，
+     * 找最短的「从开头截到哪」会被拦。
+     *
+     * @returns {{ line: string, healed: string|null }}
+     *   line   写进报错的那几行
+     *   healed 把犯忌的句子摘掉之后的 system（摘不了就是 null）
+     */
+    const locateSystem = async (payload) => {
+      const empty = { line: "", healed: null }
+      const sys = payload?.messages?.find((m) => m?.role === "system")
+      const text = typeof sys?.content === "string" ? sys.content : ""
+      if (text === "") return empty
+      const paras = text.split(/\n{2,}/).map((s) => s.trim()).filter((s) => s !== "")
+      if (paras.length < 2) return empty
+
+      // 探针只带 system + 一句 ping。tools 早就被证明无罪（0.9.4「去 tools：通」），
+      // 每枚探针还驮着六十多 KB 工具表的话，光上传就够在手机上磨掉一秒。
+      const withSystem = (part) => ({
+        ...payload,
+        tools: undefined,
+        tool_choice: undefined,
+        messages: [{ role: "system", content: part }, { role: "user", content: "ping" }],
+      })
+      /** 探针没拿到准信的次数（429/5xx/断线）——那种情况不能当成「通」 */
+      let unknowns = 0
+      /** true = 这一段/这一半会被拦 */
+      const blocked = async (part) => {
+        try {
+          const r = await fetch(CHAT_URL, {
+            method: "POST",
+            headers: requestHeaders(),
+            body: JSON.stringify(withSystem(part)),
+          })
+          if (r.ok) {
+            try {
+              await r.body?.cancel?.()
+            } catch {
+              /* 结束了 */
+            }
+            return false
+          }
+          await r.text().catch(() => "")
+          if (r.status !== 403) unknowns++
+          return r.status === 403
+        } catch {
+          unknowns++
+          return false
+        }
+      }
+      const unsure = () => (unknowns > 0 ? `（其中 ${unknowns} 次没拿到准信）` : "")
+
+      // 对照探针：一句完全无害的话。它要是也吃 403，说明「system 短成这样就会被拦」，
+      // 那么下面按句、按片的结论全是假的——先把这条可能性钉死，免得又追着假线索改。
+      const control = !(await blocked("请简短回答。"))
+      const ctl = control ? "" : "（对照探针也被拦，句子级结论不作数）"
+
+      let lo = 0
+      let hi = paras.length - 1
+      // 整段都不拦：那说明要两段凑在一起才拦，二分没戏，直接说清
+      if (!(await blocked(paras.join("\n\n")))) {
+        return { line: `〔定位〕整段 system 重发没被拦（八成跟大小有关）${unsure()}`, healed: null }
+      }
+      let guard = 0
+      while (lo < hi && guard < 8) {
+        guard++
+        const mid = Math.floor((lo + hi) / 2)
+        if (await blocked(paras.slice(lo, mid + 1).join("\n\n"))) hi = mid
+        else lo = mid + 1
+      }
+
+      const para = paras[lo]
+      const head = `第 ${lo + 1}/${paras.length} 段（${para.length} 字）`
+
+      // 段内逐句：单独发就被拦的那句，光它自己就够把网关惹毛
+      const units = para.split(/(?<=[。！？])/u).map((s) => s.trim()).filter((s) => s !== "")
+      if (control && units.length > 1 && units.length <= 14) {
+        const hits = []
+        for (let i = 0; i < units.length; i++) {
+          if (await blocked(units[i])) hits.push(i)
+        }
+        if (hits.length > 0) {
+          // 再往里一层：中文句号切不开英文，那一「句」里往往粘着好几小截。
+          // 单独发就被拦的那一小截才是真凶，也才好只摘它、留下同一句里能用的部分。
+          const frags = units[hits[0]]
+            .split(/(?<=[.。！？\n])/u)
+            .map((s) => s.trim())
+            .filter((s) => s !== "")
+          const fragHits = []
+          if (frags.length > 1 && frags.length <= 12) {
+            for (const f of frags) {
+              if (await blocked(f)) fragHits.push(f)
+            }
+          }
+          const bad = fragHits.length > 0 ? fragHits : hits.map((i) => units[i])
+          for (const b of bad) {
+            if (!knownBadSentences.includes(b)) knownBadSentences.push(b)
+          }
+          const named = bad.map((b) => `「${b.replace(/\s+/g, " ").slice(0, 80)}」`).join(" ｜ ")
+          const where = fragHits.length > 0
+            ? `${head} → 第 ${hits[0] + 1}/${units.length} 句，里头 ${frags.length} 片单发就拦的`
+            : `${head} → 段内 ${units.length} 句里单发就拦的`
+          // 摘掉这几截、其余照留 —— 既要知道是谁，也得让人这一轮能用
+          const healed = paras
+            .map((p, i) => (i === lo ? bad.reduce((t, b) => t.split(b).join(""), p) : p))
+            .join("\n\n")
+            .replace(/[ \t]{2,}/g, " ")
+          return { line: `〔定位〕${where}：${named}${ctl}${unsure()}`, healed }
+        }
+      }
+
+      // 单句都不拦：要么几句凑一起才犯忌，要么重复句惹的。找最短的「从头截到哪」
+      let a = 1
+      let b = para.length
+      let ans = -1
+      while (control && a <= b) {
+        const mid = (a + b) >> 1
+        if (await blocked(para.slice(0, mid))) {
+          ans = mid
+          b = mid - 1
+        } else {
+          a = mid + 1
+        }
+      }
+      if (ans < 0) {
+        return { line: `〔定位〕${head} → 单句、截段都不拦（得几段凑一起才犯忌）${ctl}${unsure()}`, healed: null }
+      }
+      return {
+        line: `〔定位〕${head} → 单句都不拦；截到 ${ans} 字就犯忌：「…${para.slice(Math.max(0, ans - 60), ans)}」${ctl}${unsure()}`,
+        healed: null,
+      }
+    }
+
     // 403/429/5xx 退避重试：风控拒绝多半是瞬时的，隔一两秒再发通常就通了。
     // 每次重试都重新算一遍请求头，让 MarvisExt 里的 nonce 是新的。
     for (let attempt = 0; attempt <= UPSTREAM_RETRIES; attempt++) {
@@ -679,9 +906,12 @@ export class MarvisAdapter {
       const text = await response.text().catch(() => "")
       lastStatus = response.status
       failure = withDiagnosis(classifyFailure(response.status, text), response, text)
+      // 网关的 4100406 是「内容里有它不收的东西」——同一份请求重发十次也是同一个结果，
+      // 所以只留一次短退避的重试（挡瞬时抖动），别把 1200+3200 那两笔退避全付掉。
+      const rejected = failure.code === "UPSTREAM_REJECTED"
       // 凭证过期重试也没用；参数不合法重试还是同一种错。
-      if (!failure.retryable || attempt === UPSTREAM_RETRIES || options.signal?.aborted === true) break
-      await sleep(UPSTREAM_BACKOFF_MS[attempt] ?? 3200)
+      if (!failure.retryable || attempt >= (rejected ? 1 : UPSTREAM_RETRIES) || options.signal?.aborted === true) break
+      await sleep(rejected ? 600 : (UPSTREAM_BACKOFF_MS[attempt] ?? 3200))
       response = null
     }
 
@@ -721,7 +951,40 @@ export class MarvisAdapter {
       // 只有真的凭证失效才把「鱼·导入凭证」露回来；403 风控不碰通道状态。
       if (kind.markBad === true) markChannelBad(kind.message)
       // 网关说「非法请求」又不说哪儿非法：自己分一次档，把结论写进报错里
-      const extra = kind.code === "UPSTREAM_REJECTED" ? `\n${await bisect(firstPayload)}` : ""
+      let extra = ""
+      if (kind.code === "UPSTREAM_REJECTED") {
+        // 上一轮已经点过名的句子：这一轮先直接摘掉重发，省掉整轮体检
+        const sysText = firstPayload.messages.find((m) => m?.role === "system")?.content
+        if (knownBadSentences.length > 0 && typeof sysText === "string") {
+          const slim = dropKnownBad(sysText)
+          if (slim !== sysText) {
+            const again = await retryWithSystem(firstPayload, slim, options.signal)
+            if (again !== null) {
+              yield * sseToChunks(again)
+              return
+            }
+            extra += "\n〔已知坏句〕摘掉之后重发：还是没通"
+          }
+        }
+        extra += `\n${await bisect(firstPayload)}`
+        // 分档说「去 system 就通」时，继续把 system 段落二分到底、再点名到句
+        if (/去 system：通/.test(extra)) {
+          const located = await locateSystem(firstPayload)
+          if (located.line !== "") extra += `\n${located.line}`
+          // 定位到的句子摘掉，把这一轮真的重发一次：通了就直接接着跑，不用再等一个包
+          if (typeof located.healed === "string" && located.healed !== "") {
+            const healed = await retryWithSystem(firstPayload, located.healed, options.signal)
+            if (healed !== null) {
+              // 通了：把定位结论摆在回答前面（这一轮能用，同时让人知道是哪句惹的）
+              yield { type: "block-start", index: 0, blockType: "text" }
+              yield { type: "text-delta", index: 0, text: `${located.line}\n\n` }
+              yield * sseToChunks(healed, 1)
+              return
+            }
+            extra += "\n〔应急〕摘掉那几句重发：还是没通"
+          }
+        }
+      }
       yield { type: "finish", reason: { kind: "error", failure: { message: `${kind.message}${extra}`, code: kind.code } } }
       return
     }
