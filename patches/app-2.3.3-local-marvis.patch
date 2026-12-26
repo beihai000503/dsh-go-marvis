@@ -1,0 +1,680 @@
+diff --git a/app/android/app/build.gradle.kts b/app/android/app/build.gradle.kts
+index 777a0be..3fd69ba 100644
+--- a/app/android/app/build.gradle.kts
++++ b/app/android/app/build.gradle.kts
+@@ -119,12 +119,13 @@ android {
+     }
+ 
+     defaultConfig {
+-        applicationId = "io.github.ccch1mneyyy.dsh_app"
++        // 2026-12-26 定制：跟手机上已装的那份同名，覆盖安装、不多出一个图标。
++        applicationId = "io.github.jiajiafish1.dsh_app"
+         if (variantSuffix.isNotEmpty()) applicationIdSuffix = variantSuffix
+         manifestPlaceholders["appLabel"] = when {
+             runBuild -> "DSH Run"
+-            sideBuild -> "DSH Go 测试"
+-            else -> "DSH Go"
++            sideBuild -> "DSH 鱼 Go 测试"
++            else -> "DSH 鱼 Go"
+         }
+         // java.nio.file (symlinks while unpacking the rootfs) needs API 26.
+         minSdk = 26
+diff --git a/app/assets/zhongling/logo-zhongling-light.png b/app/assets/zhongling/logo-zhongling-light.png
+new file mode 100644
+index 0000000..d077da4
+Binary files /dev/null and b/app/assets/zhongling/logo-zhongling-light.png differ
+diff --git a/app/assets/zhongling/logo-zhongling.png b/app/assets/zhongling/logo-zhongling.png
+new file mode 100644
+index 0000000..af6b2db
+Binary files /dev/null and b/app/assets/zhongling/logo-zhongling.png differ
+diff --git a/app/lib/ui/settings/about_page.dart b/app/lib/ui/settings/about_page.dart
+index 46529e6..2d70ed8 100644
+--- a/app/lib/ui/settings/about_page.dart
++++ b/app/lib/ui/settings/about_page.dart
+@@ -1,5 +1,7 @@
+-// About DSH Go: app information, the original author and personal profiles,
+-// then the brand mark, slogan and unofficial-app disclaimer.
++// 关于 DSH 鱼 Go：钟灵软件设计局自己的那一页。
++//
++// 手机端的自定义版本——不再是上游的鲸屿 / star / 原作者那一套，而是我们自己
++// 的字标、说明、链接与作者栏。开源许可仍然从这里能进去。
+ 
+ import 'dart:async';
+ 
+@@ -7,21 +9,14 @@ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ 
+-import '../../feel/feel.dart';
+ import '../../l10n/l10n.dart';
+ import '../../state/app_info.dart';
+-import '../../state/easter_egg_state.dart';
+ import '../../state/star_prompt.dart' show starLinkOpenerProvider;
+ import '../../state/update_state.dart';
+-import '../shell/brand_mark.dart';
+ import '../shell/page_frame.dart';
+-import '../star/star_prompt_dialog.dart' show openStarProject;
+ import '../theme/app_icons.dart';
+ import '../theme/theme.dart';
+-import '../update/update_tiles.dart';
+-import 'easter_egg_sheet.dart';
+ import 'settings_widgets.dart';
+-import 'stargazer_plaque.dart';
+ 
+ /// The installed version as the app shows it: `0.9.6 (10271234)`.
+ String installedVersionLabel(WidgetRef ref) {
+@@ -33,90 +28,140 @@ String installedVersionLabel(WidgetRef ref) {
+ class AboutPage extends ConsumerWidget {
+   const AboutPage({super.key});
+ 
++  /// 钟灵软件设计局的个人主页（静态站，见 dsh-go-marvis）。
++  static const homePageUrl = 'https://beihai000503.github.io/zhongling-site/';
++
++  /// 本体仓库：打包说明与发布都在这里。
++  static const repoUrl = 'https://github.com/beihai000503/dsh-go-marvis';
++
++  /// 上游 DSH Go 的作者。
++  static const upstreamUrl = 'https://github.com/ccchlmneyyy';
++
+   @override
+   Widget build(BuildContext context, WidgetRef ref) {
+     final l10n = context.l10n;
+     final theme = Theme.of(context);
+     final colors = DshColors.of(context);
+     final version = installedVersionLabel(ref);
++    final dark = theme.brightness == Brightness.dark;
++    final body = theme.textTheme.bodyMedium ?? const TextStyle(fontSize: 14);
++    final small = theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11);
++
++    Widget brand(double width) => Image.asset(
++      dark ? 'assets/zhongling/logo-zhongling-light.png' : 'assets/zhongling/logo-zhongling.png',
++      width: width,
++      fit: BoxFit.contain,
++      filterQuality: FilterQuality.medium,
++    );
++
+     return AppPage.list(
+       title: l10n.hubAbout,
+       children: [
+-        const StargazerPlaqueCard(),
++        Padding(
++          padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
++          child: Column(
++            children: [
++              brand(236),
++              const SizedBox(height: 14),
++              Text(
++                '把腾讯的鱼，装进这台手机',
++                textAlign: TextAlign.center,
++                style: small.copyWith(color: colors.textTertiary),
++              ),
++              const SizedBox(height: 12),
++              Container(
++                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
++                decoration: ShapeDecoration(
++                  shape: const StadiumBorder(side: BorderSide(color: Color(0x14FFFFFF))),
++                  color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
++                ),
++                child: Row(
++                  mainAxisSize: MainAxisSize.min,
++                  children: [
++                    Container(
++                      width: 6,
++                      height: 6,
++                      decoration: const ShapeDecoration(shape: CircleBorder(), color: Color(0xFF7FC7A4)),
++                    ),
++                    const SizedBox(width: 8),
++                    Text(
++                      '版本 $version',
++                      style: AppType.tabular(small.copyWith(color: colors.textTertiary)),
++                    ),
++                  ],
++                ),
++              ),
++            ],
++          ),
++        ),
+         SettingsSection(
+           children: [
+-            SettingsTile(
+-              spot: Spots.version,
+-              value: Text(version, style: AppType.tabular(theme.textTheme.bodyMedium!)),
++            Padding(
++              padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
++              child: Text(
++                'DSH 鱼 Go 是 DeepSeek Harness 的手机端：把整台主机的对话、插件和工具装进一台 Android 手机里，'
++                '离线也能接着干活。\n\n'
++                '这一版由钟灵软件设计局重新编译打包，预装 local-marvis 插件——图片直接传给模型，'
++                '上游不收图时自动退回视觉槽位；更新检查已关闭，装好什么样就一直什么样。',
++                style: body.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.65, fontSize: 13.5),
++              ),
+             ),
+-            const AppUpdateTiles(),
+-            SettingsTile(
+-              key: const ValueKey('settings-star'),
+-              spot: Spots.star,
+-              onTap: () => unawaited(
+-                openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context)),
++          ],
++        ),
++        SettingsSection(
++          title: '链接',
++          children: [
++            _link(context, ref, 'about-home', '个人主页', 'beihai000503.github.io/zhongling-site', homePageUrl),
++            _link(context, ref, 'about-repo', '本项目的仓库', 'dsh-go-marvis · 打包说明与发布', repoUrl),
++            _link(context, ref, 'about-upstream', 'DSH 鱼 Go 原作者', 'ccchlmneyyy · 开源许可随原项目', upstreamUrl),
++          ],
++        ),
++        SettingsSection(
++          title: '作者',
++          children: [
++            Padding(
++              padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Text(
++                    '钟灵软件设计局',
++                    style: (theme.textTheme.titleMedium ?? const TextStyle(fontSize: 17)).copyWith(
++                      fontWeight: FontWeight.w600,
++                      letterSpacing: 0.3,
++                    ),
++                  ),
++                  const SizedBox(height: 4),
++                  Text(
++                    '钟灵航空工业与软件集团 · 软件部门',
++                    style: small.copyWith(color: colors.textTertiary),
++                  ),
++                  const SizedBox(height: 3),
++                  Text('民国 115 年', style: AppType.tabular(small.copyWith(color: colors.textTertiary))),
++                ],
+               ),
+             ),
+             SettingsTile(
+               spot: Spots.licenses,
+               onTap: () => showLicensePage(
+                 context: context,
+-                applicationName: AppInfo.name,
++                applicationName: 'DSH 鱼 Go',
+                 applicationVersion: version,
+-                applicationIcon: const Padding(padding: EdgeInsets.all(12), child: BrandMark(size: 56, tile: true)),
+                 applicationLegalese: AppInfo.disclaimer,
+               ),
+             ),
+           ],
+         ),
+-        SettingsSection(
+-          title: l10n.hubAboutAuthor,
+-          children: [
+-            const _AuthorKnockTile(),
+-            _authorLink(
+-              context,
+-              ref,
+-              'about-author-website',
+-              l10n.hubAboutWebsite,
+-              AppInfo.authorWebsiteHost,
+-              AppInfo.authorWebsiteUrl,
+-              onVisited: () => ref.read(easterEggProvider.notifier).markHorizonVisited(),
+-            ),
+-            _authorLink(
+-              context,
+-              ref,
+-              'about-author-bilibili',
+-              l10n.hubAboutBilibili,
+-              AppInfo.authorBilibiliName,
+-              AppInfo.authorBilibiliUrl,
+-            ),
+-            _authorLink(context, ref, 'about-author-x', l10n.hubAboutX, AppInfo.authorXHandle, AppInfo.authorXUrl),
+-            _authorLink(
+-              context,
+-              ref,
+-              'about-author-github',
+-              l10n.hubAboutGithub,
+-              '@${AppInfo.author}',
+-              AppInfo.authorGithubUrl,
+-            ),
+-          ],
+-        ),
+         Padding(
+-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
++          padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+           child: Column(
+             children: [
+-              BrandMark(size: 18, color: colors.textDisabled),
+-              const SizedBox(height: 10),
+-              Text(
+-                AppInfo.slogan,
+-                textAlign: TextAlign.center,
+-                style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+-              ),
+-              const SizedBox(height: 8),
++              brand(196),
++              const SizedBox(height: 12),
+               Text(
+                 AppInfo.disclaimer,
+                 textAlign: TextAlign.center,
+-                style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
++                style: small.copyWith(color: colors.textTertiary),
+               ),
+             ],
+           ),
+@@ -125,29 +170,25 @@ class AboutPage extends ConsumerWidget {
+     );
+   }
+ 
+-  Widget _authorLink(
++  Widget _link(
+     BuildContext context,
+     WidgetRef ref,
+     String key,
+     String title,
+     String handle,
+-    String url, {
+-    VoidCallback? onVisited,
+-  }) => Semantics(
++    String url,
++  ) => Semantics(
+     link: true,
+     child: SettingsTile(
+       key: ValueKey(key),
+       title: title,
+       subtitle: handle,
+       trailing: Icon(AppIcons.openExternal, size: 18, color: DshColors.of(context).textTertiary),
+-      onTap: () {
+-        onVisited?.call();
+-        unawaited(_openAuthorLink(context, ref, Uri.parse(url)));
+-      },
++      onTap: () => unawaited(_openLink(context, ref, Uri.parse(url))),
+     ),
+   );
+ 
+-  Future<void> _openAuthorLink(BuildContext context, WidgetRef ref, Uri url) async {
++  Future<void> _openLink(BuildContext context, WidgetRef ref, Uri url) async {
+     final l10n = context.l10n;
+     final messenger = ScaffoldMessenger.maybeOf(context);
+     try {
+@@ -168,109 +209,3 @@ class AboutPage extends ConsumerWidget {
+     }
+   }
+ }
+-
+-/// The author's name row: completely quiet until tapped 4+ times in a row,
+-/// escalating in haptic crispness up to the 10th knock. Once unlocked, wears
+-/// a subtle keepsake pill that opens the Deep-Sea Keepsake Cabinet directly.
+-class _AuthorKnockTile extends ConsumerStatefulWidget {
+-  const _AuthorKnockTile();
+-
+-  @override
+-  ConsumerState<_AuthorKnockTile> createState() => _AuthorKnockTileState();
+-}
+-
+-class _AuthorKnockTileState extends ConsumerState<_AuthorKnockTile> {
+-  int _knocks = 0;
+-  Timer? _resetTimer;
+-
+-  @override
+-  void dispose() {
+-    _resetTimer?.cancel();
+-    super.dispose();
+-  }
+-
+-  Future<void> _onTap() async {
+-    final egg = ref.read(easterEggProvider);
+-    // Already unlocked: a single tap opens the keepsake cabinet right away.
+-    if (egg.isUnlocked && _knocks == 0) {
+-      Feel.tap();
+-      await showEasterEggCabinetSheet(context, ref);
+-      return;
+-    }
+-
+-    _resetTimer?.cancel();
+-    final next = _knocks + 1;
+-    if (next >= easterEggRequiredKnocks) {
+-      setState(() => _knocks = 0);
+-      Feel.moment(Haptic.launch, Cue.done);
+-      final notifier = ref.read(easterEggProvider.notifier);
+-      await notifier.ready;
+-      final signals = await notifier.readAmbientSignals();
+-      notifier.unlockFromKnocks(
+-        hasCompanion: signals.hasCompanion,
+-        hasRemoteHost: signals.hasRemoteHost,
+-      );
+-      if (mounted) {
+-        await showEasterEggTicketDialog(context, ref);
+-      }
+-      return;
+-    }
+-
+-    if (next <= 3) {
+-      Feel.tick();
+-    } else if (next <= 6) {
+-      Feel.tap();
+-    } else {
+-      Feel.press();
+-    }
+-    setState(() => _knocks = next);
+-    _resetTimer = Timer(easterEggKnockWindow, () {
+-      if (mounted) setState(() => _knocks = 0);
+-    });
+-  }
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final l10n = context.l10n;
+-    final theme = Theme.of(context);
+-    final colors = DshColors.of(context);
+-    final egg = ref.watch(easterEggProvider);
+-    final total = EasterEggBadgeId.values.length;
+-
+-    Widget? statusValue;
+-    if (_knocks >= 4) {
+-      final remaining = easterEggRequiredKnocks - _knocks;
+-      statusValue = Text(
+-        l10n.easterEggKnockHint(remaining),
+-        key: ValueKey('author-knock-$_knocks'),
+-        style: AppType.tabular(
+-          (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+-            color: _knocks >= 7 ? theme.colorScheme.primary : colors.textTertiary,
+-            fontWeight: _knocks >= 7 ? FontWeight.w600 : FontWeight.w400,
+-          ),
+-        ),
+-      );
+-    } else if (egg.isUnlocked) {
+-      statusValue = Text(
+-        l10n.easterEggKeepsakePill(egg.unlockedCount, total),
+-        key: const ValueKey('author-keepsake-pill'),
+-        style: AppType.tabular(
+-          (theme.textTheme.bodyMedium ?? const TextStyle(fontSize: 14)).copyWith(
+-            color: colors.textTertiary,
+-          ),
+-        ),
+-      );
+-    }
+-
+-    return SettingsTile(
+-      key: const ValueKey('about-author-name'),
+-      title: AppInfo.author,
+-      chevron: egg.isUnlocked && _knocks == 0,
+-      value: AnimatedSwitcher(
+-        duration: AppMotion.of(context, AppMotion.quick),
+-        child: statusValue ?? const SizedBox.shrink(),
+-      ),
+-      onTap: () => unawaited(_onTap()),
+-    );
+-  }
+-}
+diff --git a/app/lib/ui/settings/settings_screen.dart b/app/lib/ui/settings/settings_screen.dart
+index b016c03..f6b7dc5 100644
+--- a/app/lib/ui/settings/settings_screen.dart
++++ b/app/lib/ui/settings/settings_screen.dart
+@@ -10,14 +10,12 @@ import '../../desktop/window.dart';
+ import '../../l10n/l10n.dart';
+ import '../../runtime/local_footprint.dart';
+ import '../../runtime/runtime_state.dart';
+-import '../../state/agent_backend_state.dart';
+ import '../../state/account_state.dart';
+ import '../../state/android_features.dart';
+ import '../../state/ask_ai.dart' show askAiAvailableProvider;
+ import '../../state/balance_state.dart';
+ import '../../state/connection_state.dart';
+ import '../../state/easter_egg_state.dart';
+-import '../../state/engine_settings_state.dart';
+ import '../../state/features_state.dart';
+ import '../../state/hosts_state.dart';
+ import '../../state/phone_state.dart';
+@@ -38,9 +36,7 @@ import '../common/status_chip.dart';
+ import '../engine/engine_screen.dart';
+ import '../engine/engine_status.dart';
+ import '../engine_settings/engine_settings_hub.dart';
+-import '../engine_settings/web_search_page.dart';
+-import 'media_settings_page.dart';
+-import 'stargazer_plaque.dart' show StargazerHubPill, WhaleIslandSettingsBanner;
++import 'stargazer_plaque.dart' show StargazerHubPill;
+ import '../features/feature_catalog.dart' show communityPage;
+ import '../features/feature_format.dart' show permissionName;
+ import '../features/permission_page.dart';
+@@ -53,7 +49,6 @@ import '../plugins/plugins_screen.dart';
+ import '../plugins/seats/plugin_settings_tiles.dart';
+ import '../plugins/seats/seat_probe.dart';
+ import '../providers/providers_page.dart';
+-import '../remote/agents_page.dart';
+ import '../remote/host_status.dart';
+ import '../remote/remote_screen.dart';
+ import '../shell/brand_mark.dart';
+@@ -76,6 +71,7 @@ import 'privacy_page.dart';
+ import 'index/spot_anchor.dart' show SpotFocus;
+ import 'search/settings_search_page.dart';
+ import 'settings_widgets.dart';
++import 'zhongling_card.dart';
+ import 'system_access_page.dart';
+ import 'voice_settings_page.dart';
+ 
+@@ -148,14 +144,9 @@ class SettingsScreen extends ConsumerWidget {
+         : l10n.hubValueOneStep;
+     final plugins = ref.watch(installedPluginsProvider.select((s) => s.value?.length));
+     // Read only once the host's settings are at hand: the hub asks for nothing.
+-    final search = ref.exists(engineSettingsProvider) ? ref.watch(engineSettingsProvider).value : null;
+-    final newApi = search == null
+-        ? null
+-        : search.valueOf(const FieldRef(WebSearchSettingsPage.webNs, ['searchProvider'])) == 'deepseek-search-api';
+     // 通用. HarmonyOS has no battery exemption to report.
+     final exempt = android ? ref.watch(batteryExemptProvider).value : null;
+     // 主机.
+-    final ssh = ref.watch(hostsProvider.select((s) => s.ssh.length));
+     final hostName = host.isLocal
+         ? (desktop ? l10n.desktopThisComputer : l10n.commonThisPhone)
+         : ref.watch(hostNameProvider(host)) ?? l10n.commonRemoteHost;
+@@ -180,8 +171,8 @@ class SettingsScreen extends ConsumerWidget {
+                   onTap: () => Navigator.of(context).push(SettingsSearchPage.route()),
+                 ),
+         ),
+-        const SettingsOverview(),
+-        if (slim.shows(SlimFeature.whaleIsland)) const WhaleIslandSettingsBanner(),
++        // 2026-12-26 定制：上游的账号总览卡与鲸屿入口都换掉了，这里只放钟灵字标卡。
++        const ZhonglingSettingsCard(),
+         SettingsSection(
+           title: l10n.hubGroupAi,
+           children: [
+@@ -191,18 +182,6 @@ class SettingsScreen extends ConsumerWidget {
+               spot: SettingsIndex.entry(SettingsPageId.models),
+               onTap: () => _push(context, const ProvidersPage()),
+             ),
+-            // Which agent chats run on, and everything about the others.
+-            SettingsTile(
+-              icon: AppIcons.engine,
+-              tint: SettingsHues.ai,
+-              spot: Spots.agents,
+-              value: text(switch (ref.watch(activeAgentBackendProvider)) {
+-                null => l10n.agentBackendDsh,
+-                final id =>
+-                  ref.watch(agentBackendsProvider).value?.backends.where((b) => b.id == id).firstOrNull?.label,
+-              }),
+-              onTap: () => _push(context, const AgentsPage()),
+-            ),
+             SettingsTile(
+               icon: AppIcons.permissions,
+               tint: SettingsHues.ai,
+@@ -243,19 +222,6 @@ class SettingsScreen extends ConsumerWidget {
+                   onTap: () => _push(context, const SystemActionsPage()),
+                 ),
+             if (!desktop) ...nativeSettingsItems(context, ref, groups: const ['phone'], tint: SettingsHues.abilities),
+-            SettingsTile(
+-              icon: AppIcons.webSearch,
+-              tint: SettingsHues.abilities,
+-              spot: SettingsIndex.entry(SettingsPageId.webSearch),
+-              value: text(newApi == null ? null : (newApi ? l10n.engineSearchNewApiBadge : l10n.commonDefault)),
+-              onTap: () => _push(context, const WebSearchSettingsPage()),
+-            ),
+-            SettingsTile(
+-              icon: AppIcons.generateMedia,
+-              tint: SettingsHues.abilities,
+-              spot: SettingsIndex.entry(SettingsPageId.media),
+-              onTap: () => _push(context, const MediaSettingsPage()),
+-            ),
+             if (ref.watch(operatingSystemProvider) == 'ohos') const LinuxEnvironmentTile(tint: SettingsHues.abilities),
+             SettingsTile(
+               icon: AppIcons.plugin,
+@@ -384,13 +350,6 @@ class SettingsScreen extends ConsumerWidget {
+                 value: StatusChip(tone: engine.tone, label: engine.label),
+                 onTap: () => _push(context, const EngineScreen()),
+               ),
+-            SettingsTile(
+-              icon: AppIcons.remoteHosts,
+-              tint: SettingsHues.hosts,
+-              spot: SettingsIndex.entry(SettingsPageId.remote),
+-              value: ssh == 0 ? null : Text(l10n.hubValueHosts(ssh)),
+-              onTap: () => _push(context, const RemoteScreen()),
+-            ),
+             SettingsTile(
+               icon: AppIcons.configure,
+               tint: SettingsHues.hosts,
+diff --git a/app/lib/ui/settings/zhongling_card.dart b/app/lib/ui/settings/zhongling_card.dart
+new file mode 100644
+index 0000000..6a77a74
+--- /dev/null
++++ b/app/lib/ui/settings/zhongling_card.dart
+@@ -0,0 +1,89 @@
++// 钟灵字标卡：设置页最上面那一格。
++//
++// 2026-12-26 定制：这一格原本是上游的「登录 DeepSeek 账号 / 本机引擎」总览卡，
++// 下面还压着一行「鲸屿 · 专属 3D 小屋」。两样都下掉了，换成我们自己的一张卡——
++// 点进去是关于页（关于页那边同样是钟灵那一版）。
++//
++// 账号与 Key 的入口没有丢：设置里「模型 → 服务商」本来就能配。
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../theme/theme.dart';
++import 'about_page.dart' show AboutPage, installedVersionLabel;
++
++class ZhonglingSettingsCard extends ConsumerWidget {
++  const ZhonglingSettingsCard({super.key});
++
++  static const _lightLogo = 'assets/zhongling/logo-zhongling.png';
++  static const _darkLogo = 'assets/zhongling/logo-zhongling-light.png';
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final theme = Theme.of(context);
++    final colors = DshColors.of(context);
++    final small = theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11);
++    final dark = theme.brightness == Brightness.dark;
++    final version = installedVersionLabel(ref);
++    final radius = BorderRadius.circular(22);
++
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
++      child: Material(
++        color: Colors.transparent,
++        child: InkWell(
++          borderRadius: radius,
++          onTap: () => Navigator.of(context).push(
++            MaterialPageRoute<void>(builder: (_) => const AboutPage()),
++          ),
++          child: Ink(
++            decoration: BoxDecoration(
++              borderRadius: radius,
++              color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.32),
++              border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45)),
++            ),
++            child: Padding(
++              padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
++              child: Column(
++                children: [
++                  Image.asset(
++                    dark ? _darkLogo : _lightLogo,
++                    height: 66,
++                    fit: BoxFit.contain,
++                    filterQuality: FilterQuality.medium,
++                  ),
++                  const SizedBox(height: 12),
++                  Text(
++                    '把腾讯的鱼，装进这台手机',
++                    textAlign: TextAlign.center,
++                    style: small.copyWith(color: colors.textTertiary),
++                  ),
++                  const SizedBox(height: 10),
++                  Row(
++                    mainAxisSize: MainAxisSize.min,
++                    children: [
++                      Container(
++                        width: 6,
++                        height: 6,
++                        decoration: const ShapeDecoration(
++                          shape: CircleBorder(),
++                          color: Color(0xFF7FC7A4),
++                        ),
++                      ),
++                      const SizedBox(width: 8),
++                      Text(
++                        '钟灵软件设计局 · 版本 $version',
++                        style: AppType.tabular(small.copyWith(color: colors.textTertiary)),
++                      ),
++                      const SizedBox(width: 6),
++                      Icon(Icons.chevron_right, size: 15, color: colors.textTertiary),
++                    ],
++                  ),
++                ],
++              ),
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/app/lib/ui/update/update_launch_check.dart b/app/lib/ui/update/update_launch_check.dart
+index 65d26c0..6ba6f05 100644
+--- a/app/lib/ui/update/update_launch_check.dart
++++ b/app/lib/ui/update/update_launch_check.dart
+@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ 
+ import '../../state/notify_state.dart' show launchNoticeShownProvider;
++import '../../update/update_config.dart' show kUpdatesDisabled;
+ import '../../state/update_state.dart';
+ import 'update_sheet.dart';
+ 
+@@ -29,6 +30,12 @@ class _UpdateLaunchCheckState extends ConsumerState<UpdateLaunchCheck> {
+   @override
+   void initState() {
+     super.initState();
++    // 定制构建：更新服务整条摘掉，连定时器都不排。
++    if (kUpdatesDisabled) {
++      _timer = Timer(const Duration(days: 1), () {});
++      _lifecycle = AppLifecycleListener();
++      return;
++    }
+     _timer = Timer(widget.delay, () => unawaited(_run()));
+     _lifecycle = AppLifecycleListener(onResume: () => unawaited(_onResume()));
+   }
+diff --git a/app/lib/update/update_config.dart b/app/lib/update/update_config.dart
+index bae404a..ea85beb 100644
+--- a/app/lib/update/update_config.dart
++++ b/app/lib/update/update_config.dart
+@@ -18,6 +18,12 @@
+ ///   replaces the public GitHub accelerator list (empty string = none).
+ library;
+ 
++/// 自编译版把更新服务整条摘掉（2026-12-21 定制构建，2026-12-26 随上游 2.3.3 重新接上）。
++///
++/// 为 true 时：不排自动检查、不弹更新提示、设置页不显示更新那一行。
++/// 官方包照旧（默认 false），只有带 --dart-define=DSH_UPDATES_OFF=true 编出来的包才关。
++const bool kUpdatesDisabled = bool.fromEnvironment('DSH_UPDATES_OFF');
++
+ /// GitHub repository the releases live in.
+ const updateRepo = 'ccch1mneyyy/dsh-go';
+ 
+diff --git a/app/pubspec.yaml b/app/pubspec.yaml
+index 06b735c..1fbe5b0 100644
+--- a/app/pubspec.yaml
++++ b/app/pubspec.yaml
+@@ -178,6 +178,8 @@ flutter:
+           style: italic
+ 
+   assets:
++    # 钟灵软件设计局 字标（lib/ui/settings/about_page.dart）。
++    - assets/zhongling/
+     # The Mac's menu bar icon (tooling/desktop/make-macos-icons.py).
+     - path: assets/brand/menu_bar.png
+       platforms: [macos]
