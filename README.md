@@ -17,7 +17,7 @@
 
 - **对话**：手机自己的通道发出去，平时首字大约 2.3 秒；上游过滤 `tools` 时，首次消息会自动降级重试（可能慢一点），后续直接按降级档走（见下面「403 那一串坑」）
 - **看图**：主模型能直接吃图；吃不下就退回 `Saved attachments: <路径>` 那条老路，模型自己调 `znvs_look`（ZhaPi Neural Vision System，扎啤神经视觉系统）
-- **额度与自检**：「鱼·额度」面板查余额，「上游自检」发一句真话量首字——回字就是通，没回就是不通
+- **额度与自检**：「鱼·额度」面板查余额；「上游自检」发一句真话量首字——HTTP 200 就算通，吐了字会报首字耗时和原话，只回信号没吐字会单独注明
 - **指纹管理**：「鱼·指纹」随时换一枚设备指纹，和账号分开存
 - **鱼的记忆**：抽屉里一枚入口，面板里看 / 改 / 删 / 加，还能把按会话的库并成跨会话一份
 
@@ -32,7 +32,7 @@
 | `patches/` | 对上游外壳 [ccch1mneyyy/dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) 的改动（applicationId、桌面名、关于页、设置页、关更新检查），以补丁形式版本化 |
 | `tools/` | `repack-apk.py`（把插件与 rootfs 塞进官方 APK）、`build-apk.cmd`（一条龙） |
 | `docs/` | GitHub Pages 那两页和字标资源 |
-| `test-handlers.mjs` | 假宿主跑一遍胶囊、面板、凭证落盘、指纹优先级（35 项，不需要设备） |
+| `test-handlers.mjs` | 假宿主跑一遍胶囊、面板、凭证落盘、指纹优先级（35 项里 31 过 4 挂，4 项是旧断言，见「跑测试」） |
 
 插件与登录 App 之间只通过**剪贴板**传一份 JSON，不共享进程、不共享存储：
 
@@ -48,44 +48,37 @@
 
 ### 0. 想直接下载现成的
 
-- [**v2.2.0-lm0.9.19**](../../releases/tag/v2.2.0-lm0.9.19) —— 最新（DSH Go 2.3.3 + 插件 0.9.19），带「鱼的记忆」面板
-- [**v2.2.0-lm0.9.16**](../../releases/tag/v2.2.0-lm0.9.16) —— 403 收尾那版（首字 2.3 秒），没有记忆面板
+- [**v2.2.0-lm0.9.25**](../../releases/tag/v2.2.0-lm0.9.25) —— **最新**（DSH Go 2.3.3 + 插件 0.9.25）：预装 `local-marvis`、`dsh-fish-memory`（鱼的记忆）、ZNVS 看图工具与新版「关于 DSH Go」页，并带 2026-12-30 的 tools 三级降级
+- [**yulogin-1.8.3**](../../releases/tag/yulogin-1.8.3) —— 独立的「鱼登录」APK；第一次用、还没有 Marvis 凭证时需要它
+- [**v2.2.0-lm0.9.19**](../../releases/tag/v2.2.0-lm0.9.19) —— 较早的「鱼的记忆」版（没有 ZNVS、没有 tools 降级，留档用）
+- [**v2.2.0-lm0.9.16**](../../releases/tag/v2.2.0-lm0.9.16) —— 更早的 403 收尾版（首字 2.3 秒，没有记忆面板）
 - [**历史归档**](../../releases/tag/archive-2026-11-12-19) —— 第一版预装包到 2.1.2 之间的成品，考古用
 
 > 下载版里的 `qimei36` 是**编包那台机器**的指纹，不是你的。被 `4100404` 拦了就点「鱼·指纹」换一枚。
 
-### 1. 或者自己把插件放进手机
+### 1. 首次使用：登录「鱼登录」，把凭证交给插件
 
-- **手动装插件**（最快，官方 DSH Go 就能用）：把 `plugin/` 整个目录拷到手机，在 DSH Go 的 `cordis.patch.yml` 里加一条
-- **打成预装 APK**：见「自己打包」
+1. 安装上一步的 `yulogin-1.8.3-zhongling.apk`，打开「鱼登录」→ 选 QQ 或微信 → 走腾讯官方登录页 → 成功后它会把一份凭证 JSON（以及能拿到的话，手机侧的 `qimei36`）**复制到剪贴板**。
+2. 回到 DSH Go → 输入框上方点 **「鱼·导入凭证」** → 通道变绿就完事。
 
-### 2. 编并装「鱼登录」，拿凭证
+> 从旧版升级/已经导入过凭证的可以跳过这步。不想装现成的，也可以自己从源码编：见 [`login-app/`](login-app)（需要 Android SDK；`./gradlew assembleRelease`，Windows 用 `gradlew.bat`）。
 
-```bash
-cd login-app
-cp local.properties.example local.properties   # 填你的 SDK 路径
-./gradlew assembleRelease                       # → app/build/outputs/apk/release/
-```
+### 2. 选模型
 
-打开「鱼登录」→ 选 QQ 或微信 → 走官方登录页 → 成功后**自动把凭证复制到剪贴板**。
+设置 → 模型 → 服务商 `local-marvis`。里面是这些实际显示名：
 
-### 3. 导进插件
+- `DeepSeek V4.1 Flash（自动）`、`DeepSeek V4.1 Flash（外援）`、`DeepSeek V4.1 Flash（官方）`
+- `DeepSeek V4 Flash（火山）`
+- `混元 4`、`混元 4 Flash`
+- `混元识图`、`Qwen3 识图`（专用识图槽位）
 
-回到 DSH Go → 输入框上方点 **「鱼·导入凭证」** → 通道变绿就完事。
+插件的默认模型是 `main-auto`（显示为 `DeepSeek V4.1 Flash（自动）`）。想首字更快，可以在设置里把思考档切到「关闭（不思考）」；额度看「鱼·额度」面板。
 
-### 4. 选模型
+### 3. 鱼的记忆（新版已预装）
 
-设置 → 模型 → `local-marvis` 下的 `Marvis` 系列。额度看「鱼·额度」面板。
+从 **0.9.19** 起的 Release APK 已经预装了 `dsh-fish-memory`，不用再单独装。装好之后「鱼的记忆」面板就有三个入口：抽屉快捷方式、全部功能页签、设置页 AI 组。
 
-### 5. 想要记忆，就再装一个
-
-```bash
-npm pack dsh-fish-memory            # 或者直接下 tarball
-tar xzf dsh-fish-memory-*.tgz       # 得到 package/
-# 拷到手机，然后在 MVM_EXTRA_PLUGINS 里带上它（见「自己打包」）
-```
-
-装好之后「鱼的记忆」面板就有了：抽屉快捷方式、全部功能页签、设置页 AI 组，三个入口。
+只有自己从官方 APK / 源码打包、又没在打包命令里带上 `MVM_EXTRA_PLUGINS` 时，才需要另外把 `dsh-fish-memory` 打进去——见「自己打包」。
 
 ---
 
@@ -101,9 +94,9 @@ tar xzf dsh-fish-memory-*.tgz       # 得到 package/
 
 随手编的 36 位 hex 一定 `4100404`——上游只认 Beacon 真发出去过的值。
 
-**`4100406` 的真相**（2026-12-26 拆完）：不是瞬时风控，也不是 tools 太多或请求太大。是一层层分档量出来的——只带请求头 + 一句 `ping` 是通的，去掉 tools 还通，去掉 system 就通；再把 system 按空行切段、段内按句切，最后落在系统提示第一句 `You are an AI agent powered by DeepSeek Harness.` 上。整句删掉，首字从二十六秒回到 **2.3 秒**。
+**`4100406` 的第一层真相**（2026-12-26 拆完）：不是瞬时风控，也不是请求太大。是一层层分档量出来的——只带请求头 + 一句 `ping` 是通的，去掉 tools 还通，去掉 system 就通；再把 system 按空行切段、段内按句切，最后落在系统提示第一句 `You are an AI agent powered by DeepSeek Harness.` 上。整句删掉，首字从二十六秒回到 **2.3 秒**。
 
-拆的时候有两个纪律，写进代码里了：**探针必须带对照探针**（一句无害的「请简短回答。」也打一次，对照也被拦就说明句子级结论不作数）；**探针别驮 62KB 工具表**（去掉 tools 之后每枚探针才一秒级）。
+当时拆的时候有两条纪律：**探针必须带对照探针**（一句无害的「请简短回答。」也打一次，对照也被拦就说明句子级结论不作数）；**探针别驮 62KB 工具表**（去掉 tools 之后每枚探针才一秒级）。这些二分/定位探针在 0.9.21 已经删掉了——别把诊断探针留在线上链路里，它们一口气连打七八个请求，自己撞自己。
 
 ### 2026-12-30：上游改了 `tools` 的「底层物理学」
 
@@ -119,12 +112,12 @@ tar xzf dsh-fish-memory-*.tgz       # 得到 package/
 于是 0.9.25 不再拿整张工具表反复撞墙，改走**三级降级**（哪一级通了，这一进程就粘在哪一级）：
 
 1. 把官方 Marvis system 前缀（前 3,350 字）垫到 system 最前面，tools 原样；
-2. 只保留上游当前认的 **27 个工具**（`apply_patch`、`ask_user_question`、`cordis_inspect`、`create_goal`、`cua_run_code`、`get_goal`、`job_*`、`list_agents`、`list_subagent_models`、`load_workspace_dependencies`、`plugin_manager`、`present`、`pwsh`、`read_image`、`schedule_*`、`send_message`、`subagent`、`todo_write`、`update_goal`、`wait_agent`、`web_fetch`、`web_search`）；
+2. 只保留上游当前认的 **27 个工具**（手机里实际有的才带：`apply_patch`、`ask_user_question`、`cordis_inspect`、`create_goal`、`cua_run_code`、`get_goal`、`job_*`、`list_agents`、`list_subagent_models`、`load_workspace_dependencies`、`plugin_manager`、`present`、`pwsh`、`read_image`、`schedule_*`、`send_message`、`subagent`、`todo_write`、`update_goal`、`wait_agent`、`web_fetch`、`web_search`）；
 3. 干脆把 `tools` 整个摘掉，只发消息——纯聊天保底，至少那句「你好」能有人回。
 
 第一次消息可能要陪它走一遍降级（慢几秒）；之后同一进程里直接按通的那一级发。`read` / `edit` / `write` / `glob` / `grep` 这批被上游点名的工具，在它松口之前不会再出现在请求里——不是插件忘了带，是带上去整轮就没了。
 
-电脑端 Magpie 插件（`zhuweiyou/magpie-marvis`）也照同样的思路补了本机补丁：403 时官方前缀 → 安全工具 → 无工具。
+电脑端自己装的 Magpie 插件（`zhuweiyou/magpie-marvis`）也可以照同样思路在它的 `loader.mjs` 里补三级降级（官方前缀 → 安全工具 → 无工具）；那是**本机补丁，不在本仓库里**，插件自动更新时可能被覆盖。手机端的三级降级才是 0.9.25 随包带的。
 
 ---
 
@@ -137,6 +130,8 @@ tar xzf dsh-fish-memory-*.tgz       # 得到 package/
 面板是三层的：**总览**（记了多少条、几条常驻、最近一条什么时候）→ **一本库的条目** → **单条全文**。单条能改正文、能删（收进 `deleted`，不销毁，手滑还捞得回来）；库页底部能加一条（正文 + 分量两档）。首页有**备份**（整本库连同配置进 `fish-memory-backup/`）和**导出到手机**（`/sdcard/Download/鱼的记忆-<时间>/`，一份合并 JSON 加每本库原文件）。
 
 **跨会话**：fish 默认按会话存，一本库对一间对话，新开一个就是空库。它自己有「按工作区」模式，但切模式不搬记忆。所以面板里有一枚「并成一份」：按正文去重、时间取较早的、id 撞了换新的、来源写进 `source`，并进 `ws_<工作区>.json` 之后再把模式切过去。旧库一本不动，随时能退回去。
+
+**关于删除与恢复**：面板里的删除会把条目收进库 JSON 的 `deleted` 数组（不销毁原文，总览里能看到已删条数）；但当前面板只列 `memories`，**没有「已删」列表和一键恢复入口**，要找回得手动改 JSON。备份和导出到手机（`/sdcard/Download/鱼的记忆-<时间>/`）能整本兜底。
 
 库是纯 JSON，在 `%DSH_HOME%/fish-memory/<库名>.json`，结构 `{ version, purgeEpoch, policy, memories[], deleted[], traces[] }`，条目字段 `{ id, text, at, createdAt, category, importance, emotion, tags, source }`（`importance >= 1` 记成 `stable_profile`，否则 `event`；`at` 是 UTC）。
 
@@ -168,59 +163,75 @@ plugin/
         ├── auth.js         # 凭证读写（$DSH_HOME/marvis-mobile/auth.json, 0600）
         ├── protocol.js     # Ual-Access-* 头
         ├── local-uskey.js  # uskey 票据签名（纯 JS，见 NOTICE.md）
-        ├── fingerprint.js  # qimei36 的四条来路 + 落盘
+        ├── fingerprint.js  # qimei36 的来路、优先级与落盘
+        ├── request-gate.js # 设备级请求闸门：2 并发 / 5 秒 2 发起点
+        ├── official-system.js # 官方 Marvis system 前缀（前 3,350 字）
+        ├── system-prefix.js   # 把官方前缀垫到自定义 system 最前面
         └── channel.js      # 「通道好不好」的状态机
 ```
 
 几个设计上的选择，都是踩过坑才定下来的：
 
 - **凭证和指纹分开存**。换账号不换设备指纹；换指纹不动账号。
-- **指纹四条来路，优先级明确**：环境变量 → 用户送进来的（打 `user` 标记，活得过重启）→ 包内兜底 → 盘上旧值 → 现生成。
+- **指纹的来路与优先级**：环境变量 `MARVIS_QIMEI36` → 用户送进来的值（盘上带 `user` 标记，活得过重启，优先于包内兜底）→ 盘上旧值 → 包内兜底 → 现生成。盘上旧值若来源对不上会标成 `inherited`；盘上是 `generated` 且包内有兜底时，先用包内那枚覆盖掉随机值。
 - **403 不当成「你该重新登录」**。只有 401 / `4100403` 是凭证问题；`4100404` 是指纹；`4100406` 是请求内容——混在一起会把用户带到沟里。
 - **犯忌的句子在发出去之前就摘掉**，不是等 403 回来再补一次。
-- **重试退避按错误分类**：被上游明确拒（403）只留一次 600ms 的补充尝试，别的错误才走 1200 / 3200。
+- **重试退避按错误分类**：被上游明确拒（403 / `4100406`）不原样重试，直接走三级降级（每次换一份新的请求头/nonce）；其他可重试错误才走 1200 / 3200ms 退避，最多两次。
 
 ---
 
 ## 自己打包
 
-### 只打包插件（任何机器）
+### 只加载插件源码（开发者自行调试）
 
-插件是纯 JS，没有构建步骤。拷到手机，在 DSH Go 的 `cordis.patch.yml` 里加：
+插件是纯 JS，没有构建步骤。但 DSH Go 运行时读的是 rootfs 里的 `etc/dsh-app/dsh-web.patch.yml`（每次运行时升级都会被重写），普通用户不建议手改——直接装上面的 Release APK 最省事。
+
+要在自己的运行时里加载插件源码，把 `plugin/` 放到运行时读得到的位置，然后在该文件的 `- insert:` 列表里加上（路径必须是绝对路径；**不是**顶层 `plugins:` 写法）：
 
 ```yaml
-plugins:
-  - id: local-marvis
-    name: /绝对路径/local-marvis/lib/index.js
+- insert:
+    - id: local-marvis
+      name: /绝对路径/local-marvis/lib/index.js
 ```
 
-### 打成预装 APK（需要 Flutter + Android SDK）
+改完需要重启运行时；运行时升级后这份文件会被覆盖。DSH Go 官方 APK 里没有预置这条，改不改得动取决于你对 App 私有目录的访问方式，所以「手动装插件」只当调试路径，不是给普通用户的首选。
 
-```bash
-# 1. 拿一份官方 DSH Go APK（不带插件的原版）
-# 2. 拿一份 DSH Go 源码（要 app/ 和 runtime/ 两个目录），按 patches/ 打上定制
-# 3. 跑：
-cd dsh-go-marvis
-set REPACK_APK_IN=D:\download\dsh-go-arm64.apk
+### 打成预装 APK（需要 Flutter + Android SDK + Python 3.8+）
+
+先在两种基础 APK 里二选一：
+
+1. **官方 DSH Go 2.3.3 APK（没预装插件）**：只把插件塞进 rootfs，外壳界面保持官方原样；不需要 Flutter 源码。（本仓库的 Release 用的是下面第 2 种基础包。）
+2. **按 `patches/` 打过补丁并编出来的 `app-arm64-release.apk`**：带钟灵版「关于 DSH Go」页、应用名等外壳定制。先按下面「给外壳打补丁」编出它，再拿它当 `REPACK_APK_IN`。
+
+然后在仓库根目录（Windows cmd 示例；Linux/macOS 用 `export`）：
+
+```bat
+set REPACK_APK_IN=E:\AndroidDev\src212\app\build\app\outputs\flutter-apk\app-arm64-release.apk
 set REPACK_APK_OUT=dsh-go-local-marvis-arm64.apk
 python tools/repack-apk.py
 ```
 
-想连记忆插件一起打进去，再给一个变量（**0.9.19 起支持**，可多条，分号隔开）：
+产物在 `dist\<REPACK_APK_OUT>`（默认输出目录是仓库下的 `dist`；可用 `MVM_OUT_DIR` 改）；`REPACK_APK_IN` 没设时会找仓库根目录的 `dsh-go-arm64.apk`，所以建议显式指定。`tools/repack-apk.py` 会顺带生成 `rootfs-arm64-v8a.tar.xz`、`repack-info.json` 等文件。
 
-```bash
+**记忆插件**：0.9.19 起 GitHub Release 里的预装包已经带了 `dsh-fish-memory`，不用额外操作。只有自己从源码/官方 APK 打包时才需要给 `MVM_EXTRA_PLUGINS`（**0.9.19 起支持**，可多条，分号隔开；格式 `id=本地目录=包内入口`，目录名会成为 rootfs 里的挂载名）：
+
+```bat
 set MVM_EXTRA_PLUGINS=memory=D:\plugins\dsh-fish-memory=lib/index.js
 ```
 
-`tools/repack-apk.py` 干的是：流式重打 rootfs tar.xz → 往 `etc/dsh-app/dsh-web.patch.yml` 插插件那几行（路径必须是**绝对**的，少一个开头的 `/` 就 `Cannot find package 'opt'`）→ 塞 `opt/dsh-go/<目录>` → 改 `manifest.json` 与 `etc/dsh-app/runtime.json` 的 `runtimeVersion`（尾巴挂插件指纹，号一变手机就重解 rootfs）→ 重打 APK。**只动这几处**，其余字节原样搬。
+这里的目录要先备好：`npm pack dsh-fish-memory` 后解开 tarball 得到 `package/`，把它改名为 `dsh-fish-memory` 放到 `D:\plugins\` 下即可。
+
+`tools/repack-apk.py` 干的是：流式重打 rootfs tar.xz → 往 `etc/dsh-app/dsh-web.patch.yml` 插插件那几行（路径必须是**绝对**的，少一个开头的 `/` 就 `Cannot find package 'opt'`）→ 塞 `opt/dsh-go/<目录>` → 改 `manifest.json` 与 `etc/dsh-app/runtime.json` 的 `runtimeVersion`（尾巴挂插件指纹，号一变手机就重解 rootfs）→ 重打 APK。`tools/build-apk.cmd` 是把这套流程和 Flutter 构建串起来的一条龙脚本，里面的 JDK/SDK/Flutter 路径要按自己机器改。**只动这几处**，其余字节原样搬。
 
 插件指纹里把「插入的那几行」也算进去了——否则改一行名字而文件没变，手机会判「rootfs 没换」，不重解。
 
-产物是未签名的，装之前要签：
+产物是未签名的，装之前要签（用 `--out` 输出到新文件；已存在同名文件时 `apksigner` 会拒绝覆盖，先删或换名）：
 
-```bash
-apksigner sign --ks %USERPROFILE%\.android\debug.keystore \
-  --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey <apk>
+```bat
+apksigner sign --ks %USERPROFILE%\.android\debug.keystore ^
+  --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey ^
+  --out dist\dsh-go-local-marvis-arm64-signed.apk dist\dsh-go-local-marvis-arm64.apk
+apksigner verify --print-certs dist\dsh-go-local-marvis-arm64-signed.apk
 ```
 
 ### 给外壳打补丁
@@ -229,20 +240,23 @@ apksigner sign --ks %USERPROFILE%\.android\debug.keystore \
 
 ```bash
 git checkout v2.3.3
-git apply patches/app-2.3.3-local-marvis.patch
+git apply /path/to/dsh-go-marvis/patches/app-2.3.3-local-marvis.patch   # 换成你本地路径
 flutter pub get
 flutter build apk --release --target-platform android-arm64 --dart-define=DSH_UPDATES_OFF=true
 ```
 
-里面有什么、为什么这么改，见 [patches/README.md](patches/README.md)。
+补丁后的产物在 `app/build/app/outputs/flutter-apk/app-arm64-release.apk`；它会带新版关于页（品牌铭牌、ZNVS 正经版、项目介绍站）和钟灵版设置页。里面有什么、为什么这么改，见 [patches/README.md](patches/README.md)。
 
 ### 跑测试
 
 ```bash
-node test-handlers.mjs
+node test-native-provider.mjs    # 18 过 / 0 挂：适配器协议、图片拒绝回退、错误分类
+node test-request-gate.mjs       # 25 过 / 0 挂：闸门、官方前缀兜底、粘性前缀
+node test-stream-smooth.mjs      # 11 过 / 0 挂：正文/思考平滑切分
+node test-handlers.mjs           # 31 过 / 4 挂：4 项是 0.9.x 改造后没跟上的旧断言
 ```
 
-不需要设备、不联网：用假宿主把胶囊、面板、凭证落盘、指纹优先级全跑一遍（35 项）。
+这些都不需要设备和真实网络（用假宿主和假 fetch）。`test-handlers.mjs` 现在的 4 项已知失败是：空剪贴板 toast、回调 URL 缺 guid、裸 code 缺 guid、动作列表（refresh/probe/fingerprint/signout）——都是旧授权码导入路径留下的断言；其余 31 项通过。
 
 ---
 
@@ -255,13 +269,13 @@ A：QQ / 微信的 OAuth 只能在有 WebView + 系统浏览器回调的 App 里
 A：Android 13 起只有**当前前台**的应用能读剪贴板，后台轮询被拒时系统还会把整条清掉（投屏、悬浮窗、通知栏都会抢焦点）。把投屏拔了，回到 DSH Go 再点一次。
 
 **Q：设备指纹能不能自动拿到？**
-A：能试。登录页会跑腾讯自己的 beacon，有时会在 `.qq.com` 下留一枚 `qimei36`；翻不到就从你电脑上的 Marvis 客户端那边取一枚。实在没有也有包内兜底，只是那枚是编包机器的。
+A：能试。登录页的 WebView 会跑腾讯自己的 beacon，有时会在 `.qq.com` 下留一枚 `qimei36`；翻不到的话也可以从电脑上的 Marvis 客户端拿一枚，贴进「鱼·指纹」。实在没有也有包内兜底，只是那枚是编包机器的。
 
 **Q：记忆为什么不跟着新对话走？**
 A：fish 默认按会话存。面板里点「并成一份」就切到按工作区，新对话也看得见。
 
 **Q：额度查不到 / 面板一直转圈？**
-A：点「检查通道」看结论，点「上游自检」发一句真话——回字就是通，首字时间也一起给你。
+A：点「检查通道」看结论，点「上游自检」发一句真话——HTTP 200 就是通，吐了字会把首字时间和回的原话一起给你；只回信号没吐字也会标出来。
 
 **Q：会不会把我的 token 传出去？**
 A：不会。所有请求都发往你自己的账号对应的上游地址；凭证只写在 `$DSH_HOME/marvis-mobile/auth.json`（0600）。仓库里没有任何人的真凭证。

@@ -21,27 +21,340 @@ index 777a0be..3fd69ba 100644
          minSdk = 26
 diff --git a/app/assets/zhongling/logo-zhongling-light.png b/app/assets/zhongling/logo-zhongling-light.png
 new file mode 100644
-index 0000000..d077da4
-Binary files /dev/null and b/app/assets/zhongling/logo-zhongling-light.png differ
+index 0000000000000000000000000000000000000000..d077da42782dd3bc976caff95e3e845134976614
+GIT binary patch
+literal 8560
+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
+P7qQbPElxZ$a*p~R{AYH;
+
+literal 0
+HcmV?d00001
+
 diff --git a/app/assets/zhongling/logo-zhongling.png b/app/assets/zhongling/logo-zhongling.png
 new file mode 100644
-index 0000000..af6b2db
-Binary files /dev/null and b/app/assets/zhongling/logo-zhongling.png differ
+index 0000000000000000000000000000000000000000..af6b2db5a7db10eb3f7179ecfdcc3fdd7df41ef5
+GIT binary patch
+literal 8554
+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
+
+literal 0
+HcmV?d00001
+
 diff --git a/app/lib/ui/settings/about_page.dart b/app/lib/ui/settings/about_page.dart
-index 46529e6..2d70ed8 100644
+index 46529e6..651ec79 100644
 --- a/app/lib/ui/settings/about_page.dart
 +++ b/app/lib/ui/settings/about_page.dart
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,15 @@
 -// About DSH Go: app information, the original author and personal profiles,
 -// then the brand mark, slogan and unofficial-app disclaimer.
 +// 关于 DSH 鱼 Go：钟灵软件设计局自己的那一页。
 +//
 +// 手机端的自定义版本——不再是上游的鲸屿 / star / 原作者那一套，而是我们自己
 +// 的字标、说明、链接与作者栏。开源许可仍然从这里能进去。
++//
++// 2026-12-30 版式：
++//   · 顶部是一块浅色/深色都通透的「品牌铭牌」——小字英文局名、字标、标语、版本胶囊；
++//   · 版本胶囊的边和圆点全部走主题色（旧版写死半透明白边 + 深色模式的浅绿点，
++//     浅色模式下会发灰、看不清）；
++//   · 简介卡把领句和正文分层，中间用一条细线隔开；
++//   · 链接行加上左侧图标；作者卡用「钟」字圆章 + 版权许可行；
++//   · 页脚不再重复第二个字标，只留局名与声明。
  
  import 'dart:async';
  
-@@ -7,21 +9,14 @@ import 'package:flutter/material.dart';
+@@ -7,21 +17,14 @@ import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
  import 'package:flutter_riverpod/flutter_riverpod.dart';
  
@@ -63,12 +376,15 @@ index 46529e6..2d70ed8 100644
  
  /// The installed version as the app shows it: `0.9.6 (10271234)`.
  String installedVersionLabel(WidgetRef ref) {
-@@ -33,90 +28,140 @@ String installedVersionLabel(WidgetRef ref) {
+@@ -33,90 +36,483 @@ String installedVersionLabel(WidgetRef ref) {
  class AboutPage extends ConsumerWidget {
    const AboutPage({super.key});
  
 +  /// 钟灵软件设计局的个人主页（静态站，见 dsh-go-marvis）。
 +  static const homePageUrl = 'https://beihai000503.github.io/zhongling-site/';
++
++  /// 本项目的介绍站（功能介绍、安装与更新说明；后续可能重写）。
++  static const introUrl = 'https://beihai000503.github.io/dsh-go-marvis/';
 +
 +  /// 本体仓库：打包说明与发布都在这里。
 +  static const repoUrl = 'https://github.com/beihai000503/dsh-go-marvis';
@@ -81,10 +397,12 @@ index 46529e6..2d70ed8 100644
      final l10n = context.l10n;
      final theme = Theme.of(context);
      final colors = DshColors.of(context);
++    final scheme = theme.colorScheme;
      final version = installedVersionLabel(ref);
 +    final dark = theme.brightness == Brightness.dark;
 +    final body = theme.textTheme.bodyMedium ?? const TextStyle(fontSize: 14);
 +    final small = theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11);
++    final titleMedium = theme.textTheme.titleMedium ?? const TextStyle(fontSize: 17);
 +
 +    Widget brand(double width) => Image.asset(
 +      dark ? 'assets/zhongling/logo-zhongling-light.png' : 'assets/zhongling/logo-zhongling.png',
@@ -97,56 +415,157 @@ index 46529e6..2d70ed8 100644
        title: l10n.hubAbout,
        children: [
 -        const StargazerPlaqueCard(),
++        // ── 品牌铭牌 ────────────────────────────────────────────────
 +        Padding(
-+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
-+          child: Column(
-+            children: [
-+              brand(236),
-+              const SizedBox(height: 14),
-+              Text(
-+                '把腾讯的鱼，装进这台手机',
-+                textAlign: TextAlign.center,
-+                style: small.copyWith(color: colors.textTertiary),
++          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
++          child: DecoratedBox(
++            decoration: BoxDecoration(
++              borderRadius: BorderRadius.circular(28),
++              gradient: LinearGradient(
++                begin: Alignment.topLeft,
++                end: Alignment.bottomRight,
++                colors: [
++                  scheme.primary.withValues(alpha: dark ? 0.22 : 0.075),
++                  scheme.surface.withValues(alpha: dark ? 0.46 : 0.78),
++                  scheme.primary.withValues(alpha: dark ? 0.08 : 0.025),
++                ],
++                stops: const [0.0, 0.55, 1.0],
 +              ),
-+              const SizedBox(height: 12),
-+              Container(
-+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-+                decoration: ShapeDecoration(
-+                  shape: const StadiumBorder(side: BorderSide(color: Color(0x14FFFFFF))),
-+                  color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-+                ),
-+                child: Row(
-+                  mainAxisSize: MainAxisSize.min,
-+                  children: [
-+                    Container(
-+                      width: 6,
-+                      height: 6,
-+                      decoration: const ShapeDecoration(shape: CircleBorder(), color: Color(0xFF7FC7A4)),
-+                    ),
-+                    const SizedBox(width: 8),
-+                    Text(
-+                      '版本 $version',
-+                      style: AppType.tabular(small.copyWith(color: colors.textTertiary)),
-+                    ),
-+                  ],
-+                ),
++              border: Border.all(
++                color: scheme.primary.withValues(alpha: dark ? 0.26 : 0.14),
 +              ),
-+            ],
++              boxShadow: [
++                BoxShadow(
++                  color: scheme.primary.withValues(alpha: dark ? 0.0 : 0.07),
++                  blurRadius: 26,
++                  offset: const Offset(0, 12),
++                ),
++              ],
++            ),
++            child: Padding(
++              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
++              child: Column(
++                children: [
++                  Container(
++                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
++                    decoration: BoxDecoration(
++                      color: scheme.surface.withValues(alpha: dark ? 0.20 : 0.65),
++                      borderRadius: BorderRadius.circular(999),
++                      border: Border.all(
++                        color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.12),
++                      ),
++                    ),
++                    child: Text(
++                      'ZHONGLING SOFTWARE DESIGN BUREAU',
++                      style: small.copyWith(
++                        fontSize: 9,
++                        height: 1.2,
++                        letterSpacing: 1.35,
++                        fontWeight: FontWeight.w600,
++                        color: scheme.primary.withValues(alpha: dark ? 0.92 : 0.78),
++                      ),
++                    ),
++                  ),
++                  const SizedBox(height: 15),
++                  brand(224),
++                  const SizedBox(height: 10),
++                  Text(
++                    '把腾讯的鱼，装进这台手机',
++                    textAlign: TextAlign.center,
++                    style: body.copyWith(
++                      fontSize: 13.5,
++                      letterSpacing: 0.9,
++                      color: scheme.onSurfaceVariant,
++                    ),
++                  ),
++                  const SizedBox(height: 14),
++                  Container(
++                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
++                    decoration: BoxDecoration(
++                      color: scheme.surface.withValues(alpha: dark ? 0.32 : 0.80),
++                      borderRadius: BorderRadius.circular(999),
++                      border: Border.all(
++                        color: scheme.outlineVariant.withValues(alpha: dark ? 0.45 : 0.8),
++                      ),
++                    ),
++                    child: Row(
++                      mainAxisSize: MainAxisSize.min,
++                      children: [
++                        Container(
++                          width: 7,
++                          height: 7,
++                          decoration: BoxDecoration(
++                            shape: BoxShape.circle,
++                            color: colors.success,
++                          ),
++                        ),
++                        const SizedBox(width: 8),
++                        Text(
++                          '版本 $version',
++                          style: AppType.tabular(
++                            small.copyWith(
++                              fontSize: 11.5,
++                              letterSpacing: 0.2,
++                              color: scheme.onSurfaceVariant,
++                            ),
++                          ),
++                        ),
++                      ],
++                    ),
++                  ),
++                ],
++              ),
++            ),
 +          ),
 +        ),
++
++        // ── 简介 ────────────────────────────────────────────────────
          SettingsSection(
++          title: '这台手机里的鱼',
            children: [
 -            SettingsTile(
 -              spot: Spots.version,
 -              value: Text(version, style: AppType.tabular(theme.textTheme.bodyMedium!)),
 +            Padding(
-+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
-+              child: Text(
-+                'DSH 鱼 Go 是 DeepSeek Harness 的手机端：把整台主机的对话、插件和工具装进一台 Android 手机里，'
-+                '离线也能接着干活。\n\n'
-+                '这一版由钟灵软件设计局重新编译打包，预装 local-marvis 插件——图片直接传给模型，'
-+                '上游不收图时自动退回视觉槽位；更新检查已关闭，装好什么样就一直什么样。',
-+                style: body.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.65, fontSize: 13.5),
++              padding: const EdgeInsets.fromLTRB(20, 17, 20, 18),
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Text(
++                    '把整台主机的对话、插件和工具，装进一台 Android 手机里。',
++                    style: body.copyWith(
++                      fontSize: 15,
++                      height: 1.7,
++                      fontWeight: FontWeight.w600,
++                      color: scheme.onSurface,
++                    ),
++                  ),
++                  const SizedBox(height: 4),
++                  Text(
++                    '离线也能接着干活。',
++                    style: body.copyWith(
++                      fontSize: 14,
++                      height: 1.7,
++                      color: scheme.onSurfaceVariant,
++                    ),
++                  ),
++                  Padding(
++                    padding: const EdgeInsets.symmetric(vertical: 14),
++                    child: Container(
++                      height: 1,
++                      color: scheme.outlineVariant.withValues(alpha: 0.55),
++                    ),
++                  ),
++                  Text(
++                    '这一版由钟灵软件设计局重新编译打包，预装 local-marvis 插件——图片直接传给模型，'
++                    '上游不收图时自动退回视觉槽位；更新检查已关闭，装好什么样就一直什么样。',
++                    style: body.copyWith(
++                      fontSize: 13.5,
++                      height: 1.75,
++                      color: scheme.onSurfaceVariant,
++                    ),
++                  ),
++                ],
 +              ),
              ),
 -            const AppUpdateTiles(),
@@ -157,108 +576,334 @@ index 46529e6..2d70ed8 100644
 -                openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context)),
 +          ],
 +        ),
++
++        // ── 看图系统（ZNVS，正经版说明）───────────────────────────────
 +        SettingsSection(
-+          title: '链接',
-+          children: [
-+            _link(context, ref, 'about-home', '个人主页', 'beihai000503.github.io/zhongling-site', homePageUrl),
-+            _link(context, ref, 'about-repo', '本项目的仓库', 'dsh-go-marvis · 打包说明与发布', repoUrl),
-+            _link(context, ref, 'about-upstream', 'DSH 鱼 Go 原作者', 'ccchlmneyyy · 开源许可随原项目', upstreamUrl),
-+          ],
-+        ),
-+        SettingsSection(
-+          title: '作者',
++          title: '看图系统',
 +          children: [
 +            Padding(
-+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
++              padding: const EdgeInsets.fromLTRB(20, 17, 20, 18),
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Row(
++                    children: [
++                      Container(
++                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
++                        decoration: BoxDecoration(
++                          color: scheme.primary,
++                          borderRadius: BorderRadius.circular(9),
++                        ),
++                        child: Text(
++                          'ZNVS',
++                          style: TextStyle(
++                            fontFamily: 'JetBrainsMono',
++                            fontSize: 11,
++                            fontWeight: FontWeight.w700,
++                            letterSpacing: 0.9,
++                            height: 1.2,
++                            color: scheme.onPrimary,
++                          ),
++                        ),
++                      ),
++                      const SizedBox(width: 12),
++                      Expanded(
++                        child: Column(
++                          crossAxisAlignment: CrossAxisAlignment.start,
++                          children: [
++                            Text(
++                              'ZhaPi Neural Vision System',
++                              style: small.copyWith(
++                                fontSize: 9.5,
++                                letterSpacing: 1.2,
++                                color: colors.textTertiary,
++                              ),
++                            ),
++                            const SizedBox(height: 2),
++                            Text(
++                              '扎啤神经视觉系统',
++                              style: titleMedium.copyWith(
++                                fontSize: 16,
++                                fontWeight: FontWeight.w700,
++                                letterSpacing: 0.4,
++                              ),
++                            ),
++                          ],
++                        ),
++                      ),
++                    ],
++                  ),
++                  const SizedBox(height: 12),
++                  Text(
++                    'ZhaPi Neural Vision System（ZNVS，中文名「扎啤神经视觉系统」），钟灵软件设计局低温光学与杂鱼工程联合实验室第 4.1 号观测装置。系统以 12.8°P 扎啤的泡沫层作为天然积分球，让二氧化碳微气泡在破裂瞬间完成像素采样，再交由 HY-Vision 视觉模型显影；因此它交回来的不是冷冰冰的识别结果，而是一份经过麦芽香气校正的现场笔录。',
++                    style: body.copyWith(
++                      fontSize: 13.5,
++                      height: 1.78,
++                      color: scheme.onSurfaceVariant,
++                    ),
++                  ),
++                  Padding(
++                    padding: const EdgeInsets.symmetric(vertical: 13),
++                    child: Container(
++                      height: 1,
++                      color: scheme.outlineVariant.withValues(alpha: 0.55),
++                    ),
++                  ),
++                  Text(
++                    '主模型本来就能直接看图。只有图片没直传成功、收到 Saved attachments: <路径> 时，才请这台外部视觉仪器出手，把图转成文字描述带回来。它是工具的名字，不是对话模型的名字。',
++                    style: small.copyWith(
++                      fontSize: 12.5,
++                      height: 1.75,
++                      color: colors.textTertiary,
++                    ),
++                  ),
++                ],
++              ),
++            ),
++          ],
++        ),
++
++        // ── 项目介绍页 ───────────────────────────────────────────────
++        SettingsSection(
++          title: '项目介绍页',
++          children: [
++            Padding(
++              padding: const EdgeInsets.fromLTRB(20, 17, 20, 4),
 +              child: Column(
 +                crossAxisAlignment: CrossAxisAlignment.start,
 +                children: [
 +                  Text(
-+                    '钟灵软件设计局',
-+                    style: (theme.textTheme.titleMedium ?? const TextStyle(fontSize: 17)).copyWith(
++                    'PROJECT SITE · 不是仓库',
++                    style: small.copyWith(
++                      fontSize: 9.5,
++                      letterSpacing: 1.5,
 +                      fontWeight: FontWeight.w600,
-+                      letterSpacing: 0.3,
++                      color: scheme.primary.withValues(alpha: dark ? 0.92 : 0.78),
 +                    ),
 +                  ),
 +                  const SizedBox(height: 4),
 +                  Text(
-+                    '钟灵航空工业与软件集团 · 软件部门',
-+                    style: small.copyWith(color: colors.textTertiary),
++                    'dsh-go-marvis · 项目介绍站',
++                    style: titleMedium.copyWith(
++                      fontSize: 16,
++                      fontWeight: FontWeight.w700,
++                      letterSpacing: 0.3,
++                    ),
 +                  ),
-+                  const SizedBox(height: 3),
-+                  Text('民国 115 年', style: AppType.tabular(small.copyWith(color: colors.textTertiary))),
++                  const SizedBox(height: 6),
++                  Text(
++                    '这个项目的介绍页：功能介绍、安装与更新说明都在这里。后面可能还会重写。',
++                    style: body.copyWith(
++                      fontSize: 13,
++                      height: 1.75,
++                      color: scheme.onSurfaceVariant,
++                    ),
++                  ),
 +                ],
                ),
              ),
              SettingsTile(
-               spot: Spots.licenses,
-               onTap: () => showLicensePage(
-                 context: context,
+-              spot: Spots.licenses,
+-              onTap: () => showLicensePage(
+-                context: context,
 -                applicationName: AppInfo.name,
-+                applicationName: 'DSH 鱼 Go',
-                 applicationVersion: version,
+-                applicationVersion: version,
 -                applicationIcon: const Padding(padding: EdgeInsets.all(12), child: BrandMark(size: 56, tile: true)),
-                 applicationLegalese: AppInfo.disclaimer,
+-                applicationLegalese: AppInfo.disclaimer,
++              key: const ValueKey('about-intro'),
++              icon: Icons.explore,
++              tint: 3,
++              title: '打开项目介绍站',
++              subtitle: 'beihai000503.github.io/dsh-go-marvis/',
++              trailing: Icon(
++                AppIcons.openExternal,
++                size: 18,
++                color: colors.textTertiary,
                ),
++              onTap: () => unawaited(_openLink(context, ref, Uri.parse(introUrl))),
              ),
            ],
          ),
--        SettingsSection(
++
++        // ── 链接 ────────────────────────────────────────────────────
+         SettingsSection(
 -          title: l10n.hubAboutAuthor,
--          children: [
++          title: '链接',
+           children: [
 -            const _AuthorKnockTile(),
 -            _authorLink(
--              context,
--              ref,
++            _link(
+               context,
+               ref,
 -              'about-author-website',
 -              l10n.hubAboutWebsite,
 -              AppInfo.authorWebsiteHost,
 -              AppInfo.authorWebsiteUrl,
 -              onVisited: () => ref.read(easterEggProvider.notifier).markHorizonVisited(),
--            ),
++              'about-home',
++              '个人主页',
++              'beihai000503.github.io/zhongling-site',
++              homePageUrl,
++              icon: Icons.public,
++              tint: 0,
+             ),
 -            _authorLink(
--              context,
--              ref,
++            _link(
+               context,
+               ref,
 -              'about-author-bilibili',
 -              l10n.hubAboutBilibili,
 -              AppInfo.authorBilibiliName,
 -              AppInfo.authorBilibiliUrl,
--            ),
++              'about-repo',
++              '本项目的仓库',
++              'dsh-go-marvis · 打包说明与发布',
++              repoUrl,
++              icon: Icons.code,
++              tint: 1,
+             ),
 -            _authorLink(context, ref, 'about-author-x', l10n.hubAboutX, AppInfo.authorXHandle, AppInfo.authorXUrl),
 -            _authorLink(
--              context,
--              ref,
++            _link(
+               context,
+               ref,
 -              'about-author-github',
 -              l10n.hubAboutGithub,
 -              '@${AppInfo.author}',
 -              AppInfo.authorGithubUrl,
--            ),
--          ],
--        ),
++              'about-upstream',
++              'DSH 鱼 Go 原作者',
++              'ccchlmneyyy · 开源许可随原项目',
++              upstreamUrl,
++              icon: Icons.person,
++              tint: 2,
+             ),
+           ],
+         ),
++
++        // ── 作者 ────────────────────────────────────────────────────
++        SettingsSection(
++          title: '作者',
++          children: [
++            Padding(
++              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
++              child: Row(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Container(
++                    width: 42,
++                    height: 42,
++                    decoration: BoxDecoration(
++                      shape: BoxShape.circle,
++                      color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.09),
++                      border: Border.all(
++                        color: scheme.primary.withValues(alpha: dark ? 0.32 : 0.16),
++                      ),
++                    ),
++                    alignment: Alignment.center,
++                    child: Text(
++                      '钟',
++                      style: TextStyle(
++                        fontSize: 18,
++                        fontWeight: FontWeight.w700,
++                        height: 1.1,
++                        color: scheme.primary,
++                      ),
++                    ),
++                  ),
++                  const SizedBox(width: 14),
++                  Expanded(
++                    child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        Text(
++                          '钟灵软件设计局',
++                          style: titleMedium.copyWith(
++                            fontWeight: FontWeight.w700,
++                            letterSpacing: 0.4,
++                          ),
++                        ),
++                        const SizedBox(height: 3),
++                        Text(
++                          '钟灵航空工业与软件集团 · 软件部门',
++                          style: small.copyWith(
++                            fontSize: 11.5,
++                            color: colors.textTertiary,
++                          ),
++                        ),
++                        const SizedBox(height: 4),
++                        Text(
++                          '民国 115 年',
++                          style: AppType.tabular(
++                            small.copyWith(
++                              fontSize: 11,
++                              color: colors.textTertiary,
++                            ),
++                          ),
++                        ),
++                      ],
++                    ),
++                  ),
++                ],
++              ),
++            ),
++            SettingsTile(
++              spot: Spots.licenses,
++              icon: Icons.description_outlined,
++              tint: 3,
++              onTap: () => showLicensePage(
++                context: context,
++                applicationName: 'DSH 鱼 Go',
++                applicationVersion: version,
++                applicationLegalese: AppInfo.disclaimer,
++              ),
++            ),
++          ],
++        ),
++
++        // ── 页脚 ────────────────────────────────────────────────────
          Padding(
 -          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
++          padding: const EdgeInsets.fromLTRB(24, 20, 24, 6),
            child: Column(
              children: [
 -              BrandMark(size: 18, color: colors.textDisabled),
 -              const SizedBox(height: 10),
--              Text(
--                AppInfo.slogan,
--                textAlign: TextAlign.center,
--                style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
--              ),
--              const SizedBox(height: 8),
-+              brand(196),
++              Container(
++                width: 26,
++                height: 3,
++                decoration: BoxDecoration(
++                  color: scheme.primary.withValues(alpha: dark ? 0.55 : 0.35),
++                  borderRadius: BorderRadius.circular(2),
++                ),
++              ),
 +              const SizedBox(height: 12),
+               Text(
+-                AppInfo.slogan,
++                '钟灵软件设计局 · 钟灵航空工业与软件集团',
+                 textAlign: TextAlign.center,
+-                style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
++                style: small.copyWith(
++                  fontSize: 10.5,
++                  letterSpacing: 0.4,
++                  color: colors.textTertiary,
++                ),
+               ),
+-              const SizedBox(height: 8),
++              const SizedBox(height: 6),
                Text(
                  AppInfo.disclaimer,
                  textAlign: TextAlign.center,
 -                style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
-+                style: small.copyWith(color: colors.textTertiary),
++                style: small.copyWith(
++                  fontSize: 10.5,
++                  height: 1.55,
++                  color: colors.textTertiary,
++                ),
                ),
              ],
            ),
-@@ -125,29 +170,25 @@ class AboutPage extends ConsumerWidget {
+@@ -125,29 +521,33 @@ class AboutPage extends ConsumerWidget {
      );
    }
  
@@ -269,21 +914,28 @@ index 46529e6..2d70ed8 100644
      String key,
      String title,
      String handle,
--    String url, {
+     String url, {
 -    VoidCallback? onVisited,
--  }) => Semantics(
-+    String url,
-+  ) => Semantics(
++    IconData? icon,
++    int tint = 0,
+   }) => Semantics(
      link: true,
      child: SettingsTile(
        key: ValueKey(key),
++      icon: icon,
++      tint: tint,
        title: title,
        subtitle: handle,
-       trailing: Icon(AppIcons.openExternal, size: 18, color: DshColors.of(context).textTertiary),
+-      trailing: Icon(AppIcons.openExternal, size: 18, color: DshColors.of(context).textTertiary),
 -      onTap: () {
 -        onVisited?.call();
 -        unawaited(_openAuthorLink(context, ref, Uri.parse(url)));
 -      },
++      trailing: Icon(
++        AppIcons.openExternal,
++        size: 18,
++        color: DshColors.of(context).textTertiary,
++      ),
 +      onTap: () => unawaited(_openLink(context, ref, Uri.parse(url))),
      ),
    );
@@ -293,7 +945,7 @@ index 46529e6..2d70ed8 100644
      final l10n = context.l10n;
      final messenger = ScaffoldMessenger.maybeOf(context);
      try {
-@@ -168,109 +209,3 @@ class AboutPage extends ConsumerWidget {
+@@ -168,109 +568,3 @@ class AboutPage extends ConsumerWidget {
      }
    }
  }
@@ -530,7 +1182,7 @@ index b016c03..f6b7dc5 100644
                tint: SettingsHues.hosts,
 diff --git a/app/lib/ui/settings/zhongling_card.dart b/app/lib/ui/settings/zhongling_card.dart
 new file mode 100644
-index 0000000..6a77a74
+index 0000000..ec99def
 --- /dev/null
 +++ b/app/lib/ui/settings/zhongling_card.dart
 @@ -0,0 +1,89 @@
@@ -600,9 +1252,9 @@ index 0000000..6a77a74
 +                      Container(
 +                        width: 6,
 +                        height: 6,
-+                        decoration: const ShapeDecoration(
-+                          shape: CircleBorder(),
-+                          color: Color(0xFF7FC7A4),
++                        decoration: ShapeDecoration(
++                          shape: const CircleBorder(),
++                          color: colors.success,
 +                        ),
 +                      ),
 +                      const SizedBox(width: 8),
