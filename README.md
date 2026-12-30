@@ -318,3 +318,15 @@ A：不会。所有请求都发往你自己的账号对应的上游地址；凭�
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)（英文原文）；中文译文见 [MIT-zh-CN.md](MIT-zh-CN.md)（仅供理解，歧义以英文原文为准）。本项目原创部分的著作权主体为 **钟灵航空工业与软件集团**（Zhongling Aviation Industry and Software Group）；uskey 算法来自 [MiraiHub](https://github.com/HanHan666666/MiraiHub)（MIT），第三方出处与商标声明见 [NOTICE.md](NOTICE.md)。
+
+---
+
+## 致谢
+
+1. **原版 DSH Go 的作者 [ccch1mneyyy](https://github.com/ccch1mneyyy)**：感谢大佬提供了 DSH Go 这个基础——手机端的外壳、运行时和补丁的起点都是它；没有这块地基，就没有后面的鱼。
+2. **一起破解 Marvis 插件的朋友们**：从接口摸索、协议对拍，到踩坑排错、反馈测试，参与的人很多，这里不一一具名——谢谢每一位一起折腾过的同路人。
+3. **钟灵（她）本人**：谢谢她为这个项目提供了最原始的灵感——从「鱼的记忆」到后来许多关于对话、说话方式与角色的设想，源头都能追到她那里。这里只以「钟灵」相称，郑重道一声谢，仅此而已，别多想。
+
+---
+
+*最后推送到 GitHub：2026-12-30 22:12（Asia/Shanghai，UTC+8）*
