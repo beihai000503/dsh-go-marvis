@@ -285,4 +285,4 @@ A：不会。所有请求都发往你自己的账号对应的上游地址；凭�
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。uskey 算法来自 [MiraiHub](https://github.com/HanHan666666/MiraiHub)（MIT），出处与商标声明见 [NOTICE.md](NOTICE.md)。
+MIT，见 [LICENSE](LICENSE)。本项目原创部分的著作权主体为 **钟灵航空工业与软件集团**（Zhongling Aviation Industry and Software Group）；uskey 算法来自 [MiraiHub](https://github.com/HanHan666666/MiraiHub)（MIT），第三方出处与商标声明见 [NOTICE.md](NOTICE.md)。

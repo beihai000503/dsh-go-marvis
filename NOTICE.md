@@ -1,5 +1,11 @@
 # 第三方来源与声明
 
+## 本项目版权
+
+本项目（`dsh-go-marvis`）原创部分的著作权归 **钟灵航空工业与软件集团** 所有，
+依根目录 [`LICENSE`](LICENSE)（MIT）授权；第三方部分的版权仍归各自作者所有，
+尤其如下方的 uskey 算法声明。
+
 ## uskey 签名算法
 
 `plugin/lib/marvis/local-uskey.js` 是 Marvis `uskey` 票据的纯 JS 实现，
