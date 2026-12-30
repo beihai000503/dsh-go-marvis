@@ -4,7 +4,8 @@
 
 本项目（`dsh-go-marvis`）原创部分的著作权归 **钟灵航空工业与软件集团** 所有，
 依根目录 [`LICENSE`](LICENSE)（MIT）授权；第三方部分的版权仍归各自作者所有，
-尤其如下方的 uskey 算法声明。
+尤其如下方的 uskey 算法声明。中文译文见 [`MIT-zh-CN.md`](MIT-zh-CN.md)，仅供理解，
+如与英文原文有歧义，以 [`LICENSE`](LICENSE) 为准。
 
 ## uskey 签名算法
 
