@@ -2,7 +2,7 @@
 
 把腾讯 **Marvis（鱼）** 接进 **DeepSeek Harness（DSH Go）** 的安卓端插件，外加一个只负责「拿凭证」的独立登录 App，和对手机外壳的改动补丁。
 
-`插件 0.9.24` · `DSH Go 2.3.3` · `鱼登录 1.8.3` · 一屏看完的网页版：**https://beihai000503.github.io/dsh-go-marvis/**
+`插件 0.9.25` · `DSH Go 2.3.3` · `鱼登录 1.8.3` · 一屏看完的网页版：**https://beihai000503.github.io/dsh-go-marvis/**
 
 装好之后，DSH Go 里多一个模型供应商 `local-marvis`，可以在它上面跑对话、看图、切号、查额度、记东西——不用开电脑当代理。
 

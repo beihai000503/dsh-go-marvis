@@ -402,6 +402,23 @@ const knownBadSentences = []
  * 不用每轮先吃一次 403（既慢，又多一次风控计数）。
  */
 let officialPrefixRequired = false
+/**
+ * 2026-12-30 晚：上游对 tools 做了新的过滤 —— 同样是 DSH 的 65 个工具，
+ * 13:28 还通，晚上再发就 403/4100406；单个工具里 apply_patch / ask_user_question /
+ * pwsh / web_search 等原样能过，edit / read / write / glob / grep / memory_* /
+ * mcp__* 等会拒（改一个字母都可能变）。不再逐轮硬撞：撞了 403 就退到这份
+ * 已知能过的名单，还不行就整轮不带 tools（纯聊天），至少让人能说话。
+ * "all" = 原样全带；"safe" = 只带 SAFE_UPSTREAM_TOOLS；"none" = 不带 tools。
+ */
+let toolMode = "all"
+const SAFE_UPSTREAM_TOOLS = new Set([
+  "apply_patch", "ask_user_question", "cordis_inspect", "create_goal", "cua_run_code",
+  "get_goal", "job_kill", "job_list", "job_output", "list_agents", "list_subagent_models",
+  "load_workspace_dependencies", "plugin_manager", "present", "pwsh", "read_image",
+  "schedule_create", "schedule_edit", "schedule_list", "schedule_view", "send_message",
+  "subagent", "todo_write", "update_goal", "wait_agent", "web_fetch", "web_search",
+])
+const isSafeUpstreamTool = (tool) => SAFE_UPSTREAM_TOOLS.has(tool?.function?.name ?? tool?.name)
 
 /** 把已知犯忌的句子从 system 里摘掉。摘不掉（原文变了）就原样返回。 */
 function dropKnownBad(text) {
@@ -679,7 +696,10 @@ export class MarvisAdapter {
         stream: true,
         stream_options: { include_usage: true },
       }
-      const tools = toTools(options.tools)
+      const allTools = toTools(options.tools)
+      const tools = toolMode === "none"
+        ? []
+        : toolMode === "safe" ? allTools.filter(isSafeUpstreamTool) : allTools
       if (tools.length > 0) payload.tools = tools
       if (Number.isFinite(options.maxTokens) && options.maxTokens > 0) payload.max_tokens = options.maxTokens
       if (typeof options.temperature === "number") payload.temperature = options.temperature
@@ -821,21 +841,36 @@ export class MarvisAdapter {
       if (kind.markBad === true) markChannelBad(kind.message)
       let extra = ""
       if (kind.code === "UPSTREAM_REJECTED") {
-        // 403 内容过滤：按上游作者实测（magpie-marvis v0.16.0），把官方 Marvis
-        // system 的前 3,350 字放到 system 最前面再试一次，原 system 一个字不动。
-        // 旧的分档/段落二分探针已经删了：它们一口气连打七八个请求，自己撞自己。
+        // 403 内容过滤：先试官方 system 前缀；再试只保留上游肯放行的工具；
+        // 还不行就整轮去掉 tools。旧的分档/段落二分探针已删，别一口气乱打。
+        const hasTools = Array.isArray(firstPayload?.tools) && firstPayload.tools.length > 0
         const prefixed = prependOfficialSystem(firstPayload)
-        if (prefixed !== firstPayload) {
-          const again = await sendPayload(prefixed, options.signal)
+        const candidates = []
+        if (prefixed !== firstPayload) candidates.push({ payload: prefixed, mode: null, label: "官方前缀加在 system 最前面重试一次" })
+        else extra += "\n〔官方前缀〕已经在 system 最前面，这一轮仍被拒"
+        if (hasTools && toolMode !== "safe") {
+          const safeTools = firstPayload.tools.filter(isSafeUpstreamTool)
+          if (safeTools.length > 0) {
+            const safePayload = prependOfficialSystem({ ...firstPayload, tools: safeTools })
+            candidates.push({ payload: safePayload, mode: "safe", label: `带 ${safeTools.length} 个已知能过的工具重试` })
+          }
+        }
+        if (hasTools && toolMode !== "none") {
+          const noTools = { ...firstPayload }
+          delete noTools.tools
+          candidates.push({ payload: prependOfficialSystem(noTools), mode: "none", label: "去掉全部 tools 重试" })
+        }
+        for (const cand of candidates) {
+          const again = await sendPayload(cand.payload, options.signal)
           if (again !== null) {
             officialPrefixRequired = true
+            if (cand.mode !== null) toolMode = cand.mode
             yield * sseToChunks(again)
             return
           }
-          extra += "\n〔官方前缀〕加在 system 最前面重试一次：还是没通"
-        } else {
-          extra += "\n〔官方前缀〕已经在 system 最前面，这一轮仍被拒"
+          extra += `\n〔降级〕${cand.label}：还是没通`
         }
+        if (candidates.length === 0 && !hasTools) extra += "\n〔降级〕没有可再退的 tools/前缀了"
       }
       yield { type: "finish", reason: { kind: "error", failure: { message: `${kind.message}${extra}`, code: kind.code } } }
       return
