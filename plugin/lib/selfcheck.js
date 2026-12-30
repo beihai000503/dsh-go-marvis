@@ -9,6 +9,7 @@
 import { CHAT_URL, llmHeaders } from "./marvis/protocol.js"
 import { ensureAccount } from "./marvis/auth.js"
 import { DEFAULT_MODEL, canonicalModelId } from "./marvis/consts.js"
+import { gatedFetch, gateKeyOf } from "./marvis/request-gate.js"
 
 const flat = (value, limit = 160) => String(value ?? "").replace(/\s+/g, " ").slice(0, limit)
 
@@ -100,7 +101,7 @@ export async function selfCheck(text = "0") {
   let content = ""
   let ms = 0
   try {
-    const response = await fetch(CHAT_URL, {
+    const response = await gatedFetch(gateKeyOf(account), CHAT_URL, {
       method: "POST",
       headers: { ...llmHeaders(account, { model: slot }), accept: "text/event-stream" },
       body,

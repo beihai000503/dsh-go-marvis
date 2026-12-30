@@ -2,7 +2,7 @@
 //
 // 背景：0.8.x 那会儿主模型（deepseek-v4-1-flash-261017）是纯文本的，
 // harness 的 read_image 直接拒，所以图一律先换成 `Saved attachments: <路径>`，
-// 再让模型自己调 jiajia_look 走视觉槽位换回文字。
+// 再让模型自己调 znvs_look 走视觉槽位换回文字。
 //
 // 现在上游那几路 flash 都吃图了（2026-12-20 实测：发一张写着 Q7X4-913 的图，
 // deepseek-v4.1-flash-external 原样读回来，走的就是 image_url 这一格）。
@@ -12,7 +12,7 @@
 //   ① 把 harness 交下来的图片块 / 当文件发上来的图，翻成 OpenAI 的
 //      `{type:"image_url", image_url:{url:"data:image/png;base64,…"}}`。
 //   ② 记一笔「原生这条路通不通」。上游哪天不认图了（400/413），
-//      provider 会把它关掉一段时间，期间自动走 `Saved attachments` + jiajia_look，
+//      provider 会把它关掉一段时间，期间自动走 `Saved attachments` + znvs_look，
 //      免得每轮都拿一张图去撞墙，让人以为是自己号坏了。
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"

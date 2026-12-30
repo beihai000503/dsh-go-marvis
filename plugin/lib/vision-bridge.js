@@ -10,7 +10,7 @@
 //      已按文件发送」就是它干的），适配器就连图片块都拿不到。适配器自己也声明了
 //      一份，这里是双保险：有些宿主先问 resolveModelInfo 再决定怎么交附件。
 //   ② 提示词：图中途没直传成功时，模型会看见一行 `Saved attachments: <路径>`，
-//      得告诉它那是真文件、调 jiajia_look 去看，而不是张嘴编。
+//      得告诉它那是真文件、调 znvs_look 去看，而不是张嘴编。
 //
 // 真要改「哪张图怎么发」，去 native-images.js；真要看图，去 vision.js。
 
@@ -34,10 +34,10 @@ function visionSectionText() {
   return [
     "这个会话的模型能直接看图：用户发来的图片会作为图片交给你。",
     `万一某一轮图没直传成功，你会看到一行 \`Saved attachments: <本机路径>\`——那是一个真实存在的图片文件，不是图里的内容。`,
-    `看到这一行就调 jiajia_look：image 传这行去掉 "${SAVED_PREFIX.trimEnd()}" 前缀之后的路径，question 写你真正想弄清楚的东西（哪儿报错、按钮在哪、这上面写的什么）。`,
-    "一轮里有好几张这种行，就用 jiajia_look 的 images 参数一次给全，让它对照着说；别一张一张分那么多次。",
-    "别假装自己看见过——没调 jiajia_look 之前，你只知道本机有这么一个文件。",
-    "看到图是图片本身的时候，直接看就行，不用调 jiajia_look。",
+    `看到这一行就调 znvs_look（ZhaPi Neural Vision System，中文名扎啤神经视觉系统，外部视觉仪器，不是你的名字）：image 传这行去掉 "${SAVED_PREFIX.trimEnd()}" 前缀之后的路径，question 写你真正想弄清楚的东西（哪儿报错、按钮在哪、这上面写的什么）。`,
+    "一轮里有好几张这种行，就用 znvs_look 的 images 参数一次给全，让它对照着说；别一张一张分那么多次。",
+    "别假装自己看见过——没调 znvs_look 之前，你只知道本机有这么一个文件。",
+    "看到图是图片本身的时候，直接看就行，不用调 znvs_look。",
   ].join(" ")
 }
 

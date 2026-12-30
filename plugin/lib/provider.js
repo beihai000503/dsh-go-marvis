@@ -14,6 +14,8 @@ import { disableNativeImages, hydrateMessages, nativeImagesEnabled } from "./nat
 import { pathifyMessages } from "./pathify.js"
 import { ROUTE, ROUTE_LABEL } from "./route.js"
 import { writeFileSync } from "node:fs"
+import { gatedFetch, gateKeyOf } from "./marvis/request-gate.js"
+import { prependOfficialSystem } from "./marvis/system-prefix.js"
 
 export { ROUTE, ROUTE_LABEL }
 
@@ -74,7 +76,7 @@ function normalizeEffort(value) {
  *
  * 2026-12-20 起图是**直传**的（deepseek-v4.1-flash 那几路实测都吃 image_url，
  * 见 native-images.js 的头注）。所以这里声明「能收图」是实话，不是凑数。
- * 万一上游那天不收了，适配器自己会把图退回 `Saved attachments:` + jiajia_look。
+ * 万一上游那天不收了，适配器自己会把图退回 `Saved attachments:` + znvs_look。
  */
 const VISION_CAPABLE = Object.freeze(["text", "image"])
 
@@ -90,6 +92,11 @@ function catalogRows() {
   }))
 }
 
+// 上游常把几 KB 的正文攒成一块回来。直接整块丢给宿主，界面看起来是一段一段砸的；
+// 切成小片、按节拍喂，才是字在一点点长出来的样子。首字时间不变，只改出来以后的节奏。
+const STREAM_SLICE_CHARS = 28
+const STREAM_SLICE_INTERVAL_MS = 12
+
 /** SSE → StreamChunk。 */
 async function* sseToChunks(response, startIndex = 0) {
   const reader = response.body.getReader()
@@ -99,28 +106,42 @@ async function* sseToChunks(response, startIndex = 0) {
   let finish = null
   let lastToolKey
   const openBlocks = new Map()
+  // 队列项是 { chunk, pace }：pace 表示这一片是从大块正文/思考里切出来的，
+  // 发完它、后面还有排队的内容时，等一个节拍再发下一片。
   const queue = []
-  const push = (c) => { if (c) queue.push(c) }
+  const push = (c, pace = false) => { if (c) queue.push({ chunk: c, pace }) }
 
   const slot = (key, kind) => {
     const existing = openBlocks.get(key)
     if (existing !== undefined) return existing
     const block = { kind, index: index++, text: "", id: "", name: "", args: "" }
     openBlocks.set(key, block)
-    queue.push({ type: "block-start", index: block.index, blockType: kind === "reasoning" ? "reasoning" : kind === "tool-call" ? "tool-call" : "text" })
+    push({ type: "block-start", index: block.index, blockType: kind === "reasoning" ? "reasoning" : kind === "tool-call" ? "tool-call" : "text" })
     return block
   }
   const emitReasoning = (delta) => {
     if (typeof delta !== "string" || delta === "") return
     const block = slot("r", "reasoning")
     block.text += delta
-    return { type: "reasoning-delta", index: block.index, text: delta }
+    if (delta.length <= STREAM_SLICE_CHARS) {
+      push({ type: "reasoning-delta", index: block.index, text: delta })
+      return
+    }
+    for (let i = 0; i < delta.length; i += STREAM_SLICE_CHARS) {
+      push({ type: "reasoning-delta", index: block.index, text: delta.slice(i, i + STREAM_SLICE_CHARS) }, true)
+    }
   }
   const emitText = (delta) => {
     if (typeof delta !== "string" || delta === "") return
     const block = slot("t", "text")
     block.text += delta
-    return { type: "text-delta", index: block.index, text: delta }
+    if (delta.length <= STREAM_SLICE_CHARS) {
+      push({ type: "text-delta", index: block.index, text: delta })
+      return
+    }
+    for (let i = 0; i < delta.length; i += STREAM_SLICE_CHARS) {
+      push({ type: "text-delta", index: block.index, text: delta.slice(i, i + STREAM_SLICE_CHARS) }, true)
+    }
   }
   const toolKey = (call) => {
     if (call.index !== undefined && call.index !== null) {
@@ -159,13 +180,13 @@ async function* sseToChunks(response, startIndex = 0) {
       const usage = { inputTokens: Math.max(0, prompt - cached), outputTokens: completion, totalTokens: prompt + completion }
       if (cached > 0) usage.cacheReadTokens = cached
       if (reasoning > 0) usage.reasoningTokens = reasoning
-      queue.push({ type: "usage", usage })
+      push({ type: "usage", usage })
     }
     for (const choice of payload?.choices ?? []) {
       const delta = choice?.delta ?? {}
       const reasoning = delta.reasoning_content ?? delta.reasoning ?? delta.reasoning_text
-      if (typeof reasoning === "string" && reasoning !== "") push(emitReasoning(reasoning))
-      if (typeof delta.content === "string" && delta.content !== "") push(emitText(delta.content))
+      if (typeof reasoning === "string" && reasoning !== "") emitReasoning(reasoning)
+      if (typeof delta.content === "string" && delta.content !== "") emitText(delta.content)
       for (const call of delta.tool_calls ?? []) push(emitToolCall(call))
       if (choice.finish_reason) finish = choice.finish_reason
     }
@@ -173,7 +194,12 @@ async function* sseToChunks(response, startIndex = 0) {
 
   try {
     while (true) {
-      if (queue.length > 0) { yield queue.shift(); continue }
+      if (queue.length > 0) {
+        const item = queue.shift()
+        yield item.chunk
+        if (item.pace && queue.length > 0) await sleep(STREAM_SLICE_INTERVAL_MS)
+        continue
+      }
       const { done, value } = await reader.read()
       if (done) break
       buf += decoder.decode(value, { stream: true })
@@ -187,7 +213,6 @@ async function* sseToChunks(response, startIndex = 0) {
         let p
         try { p = JSON.parse(data) } catch { continue }
         feed(p)
-        while (queue.length > 0) yield queue.shift()
       }
     }
     for (const block of openBlocks.values()) {
@@ -371,6 +396,12 @@ function sanitizeContent(content) {
  * 进程内有效，重启就忘——反正定位本身也不贵。
  */
 const knownBadSentences = []
+/**
+ * 这一进程里已经确认「上游要官方 Marvis 前缀才放行」。
+ * 首次撞 4100406 并靠前缀救回来之后置真：以后的请求一开始就带前缀，
+ * 不用每轮先吃一次 403（既慢，又多一次风控计数）。
+ */
+let officialPrefixRequired = false
 
 /** 把已知犯忌的句子从 system 里摘掉。摘不掉（原文变了）就原样返回。 */
 function dropKnownBad(text) {
@@ -432,7 +463,7 @@ function classifyFailure(status, text) {
   if (status === 403 || biz.code === 4100406) {
     return {
       code: "UPSTREAM_REJECTED",
-      message: `上游网关拒了这一轮（HTTP ${status}${detail}）：不是登录过期，多半是风控或并发瞬时拒绝，重试一次常常就好了`,
+      message: `上游网关拒了这一轮（HTTP ${status}${detail}）：不是登录过期，是内容层的拒绝`,
       retryable: true,
       markBad: false,
     }
@@ -579,7 +610,7 @@ export class MarvisAdapter {
       name: row.name,
       description: `${row.vision ? "vision + text" : "text"} · ${Math.round(row.contextWindow / 1024)}K`,
       // ⚠ 一律声明能收图。不是撒谎：图到适配器之前就被换成
-      //   `Saved attachments: <路径>` 了，真正的看图交给视觉槽位（jiajia_look）。
+      //   `Saved attachments: <路径>` 了，真正的看图交给视觉槽位（znvs_look）。
       //   不声明的话 App 会自己把图改叫文件发，那句
       //   「当前模型未声明支持图片，已按文件发送」就是它干的。
       inputModalities: VISION_CAPABLE,
@@ -593,7 +624,7 @@ export class MarvisAdapter {
       provider,
       id: row.id,
       name: row.name,
-      // 同上：声明收到图，实际由贴图桥转成路径 + jiajia_look 去看。
+      // 同上：声明收到图，实际由贴图桥转成路径 + znvs_look 去看。
       inputModalities: VISION_CAPABLE,
       context: { contextWindow: row.contextWindow },
       defaultMaxTokens: Math.min(row.maxOutput, 32_000),
@@ -611,6 +642,9 @@ export class MarvisAdapter {
       yield { type: "finish", reason: { kind: "error", failure: { message: "腾讯的鱼还没登录：先用「鱼登录」拿授权码，再点「鱼·导入凭证」", code: "MISSING_CREDENTIAL" } } }
       return
     }
+    // 这台设备上每一次打上游（正主、重试、看图、自检）都从这个桶里排队过去。
+    const gateKey = gateKeyOf(account)
+    const chatFetch = (url, init) => gatedFetch(gateKey, url, init)
     const display = String(options.model ?? "").replace(/^marvis\//, "")
     const slot = canonicalModelId(display || DEFAULT_MODEL)
     const attachments = this.attachmentsOf()
@@ -619,7 +653,7 @@ export class MarvisAdapter {
     // ── 图：优先直传 ─────────────────────────────────────────
     // native-images 把图片块翻成 image_url；转不动的（太大、读不到、offload 了）
     // 还留在原地，交给 pathify 换成 `Saved attachments: <路径>`，让模型用
-    // jiajia_look 走视觉槽位。两条路可以同时出现在一轮里。
+    // znvs_look 走视觉槽位。两条路可以同时出现在一轮里。
     let workingMessages = original
     let injected = 0
     if (nativeImagesEnabled()) {
@@ -653,13 +687,17 @@ export class MarvisAdapter {
       if (normalizeEffort(options.reasoningEffort) !== undefined) {
         payload.reasoning_effort = normalizeEffort(options.reasoningEffort)
       }
+      // 「关闭（不动脑）」不只是 effort=none：上游单靠它仍会吐 reasoning_content。
+      // 配 thinking_enabled:false 才是真的不思考——实测首字/首段正文 0.84~0.95s
+      // （思考开着时 2.1~2.9s）。只动这一档，medium / max 照旧走思考。
+      if (payload.reasoning_effort === "none") payload.thinking_enabled = false
       // 选最深的档却没给够天花板 = 白选（实测 max_tokens=512 时推理就顶在 512）。
       // 只在宿主没给或给得太小时补，不压低它已经给的大值。
       const needFloor = EFFORT_MAX_TOKENS_FLOOR[payload.reasoning_effort]
       if (needFloor !== undefined && !(Number(payload.max_tokens) >= needFloor)) {
         payload.max_tokens = needFloor
       }
-      return payload
+      return officialPrefixRequired ? prependOfficialSystem(payload) : payload
     }
 
     const firstPayload = buildBody(workingMessages)
@@ -687,54 +725,15 @@ export class MarvisAdapter {
     }
 
     /**
-     * 403「非法请求」但请求头明明是通的（面板自检发一句 ping 能过）——
-     * 那就把 body 拆成两半各打一次：去掉 tools / 去掉 system。
-     * 两边都 403 说明跟这两样无关；哪边通了，锅就在哪边。
-     * 通了的那次立刻掐断流，不等它生成内容。
+     * 换一份 payload 重发一次；通了返回 response（调用方接着收流），没通返回 null。
+     * 走的是同一个闸门，不会绕开排队。
      */
-    const bisect = async (payload) => {
-      const withoutTools = { ...payload }
-      delete withoutTools.tools
-      const withoutSystem = { ...payload }
-      if (Array.isArray(withoutSystem.messages)) {
-        withoutSystem.messages = withoutSystem.messages.filter((m) => m?.role !== "system")
-      }
-      const out = []
-      for (const [label, variant] of [["去 tools", withoutTools], ["去 system", withoutSystem]]) {
-        try {
-          const probe = await fetch(CHAT_URL, {
-            method: "POST",
-            headers: requestHeaders(),
-            body: JSON.stringify(variant),
-          })
-          if (probe.ok) {
-            try {
-              await probe.body?.cancel?.()
-            } catch {
-              /* 已经自己结束了 */
-            }
-            out.push(`${label}：通`)
-          } else {
-            const t = await probe.text().catch(() => "")
-            out.push(`${label}：${probe.status}${t.includes("4100406") ? "" : "?"}`)
-          }
-        } catch {
-          out.push(`${label}：断`)
-        }
-      }
-      return `〔分档〕${out.join(" ｜ ")}`
-    }
-
-    /** 换掉 system 重发一次真的请求；通了返回 response（调用方接着收流），没通返回 null。 */
-    const retryWithSystem = async (payload, systemText, signal) => {
+    const sendPayload = async (payload, signal) => {
       try {
-        const r = await fetch(CHAT_URL, {
+        const r = await chatFetch(CHAT_URL, {
           method: "POST",
           headers: requestHeaders(),
-          body: JSON.stringify({
-            ...payload,
-            messages: payload.messages.map((m) => (m?.role === "system" ? { ...m, content: systemText } : m)),
-          }),
+          body: JSON.stringify(payload),
           signal,
         })
         if (r.ok) {
@@ -748,149 +747,11 @@ export class MarvisAdapter {
       }
     }
 
-    /**
-     * system 里到底是哪一段犯忌讳 —— 收敛到段之后，再点名到句。
-     *
-     * 分档已经证明「去掉 system 就通」，可 6.8 KB 里挤着几十段，肉眼看不出。
-     * 这里拿段落做二分：把一半段落当成整个 system 发一次，403 就说明那一半里有
-     * 问题。收敛到一段之后，再拿「每句单独发」试一遍：单独发就被拦的那句就是答案，
-     * 直接把原话写进报错里，人不用猜。单句都不拦（要凑一起才犯忌）就退一步，
-     * 找最短的「从开头截到哪」会被拦。
-     *
-     * @returns {{ line: string, healed: string|null }}
-     *   line   写进报错的那几行
-     *   healed 把犯忌的句子摘掉之后的 system（摘不了就是 null）
-     */
-    const locateSystem = async (payload) => {
-      const empty = { line: "", healed: null }
-      const sys = payload?.messages?.find((m) => m?.role === "system")
-      const text = typeof sys?.content === "string" ? sys.content : ""
-      if (text === "") return empty
-      const paras = text.split(/\n{2,}/).map((s) => s.trim()).filter((s) => s !== "")
-      if (paras.length < 2) return empty
-
-      // 探针只带 system + 一句 ping。tools 早就被证明无罪（0.9.4「去 tools：通」），
-      // 每枚探针还驮着六十多 KB 工具表的话，光上传就够在手机上磨掉一秒。
-      const withSystem = (part) => ({
-        ...payload,
-        tools: undefined,
-        tool_choice: undefined,
-        messages: [{ role: "system", content: part }, { role: "user", content: "ping" }],
-      })
-      /** 探针没拿到准信的次数（429/5xx/断线）——那种情况不能当成「通」 */
-      let unknowns = 0
-      /** true = 这一段/这一半会被拦 */
-      const blocked = async (part) => {
-        try {
-          const r = await fetch(CHAT_URL, {
-            method: "POST",
-            headers: requestHeaders(),
-            body: JSON.stringify(withSystem(part)),
-          })
-          if (r.ok) {
-            try {
-              await r.body?.cancel?.()
-            } catch {
-              /* 结束了 */
-            }
-            return false
-          }
-          await r.text().catch(() => "")
-          if (r.status !== 403) unknowns++
-          return r.status === 403
-        } catch {
-          unknowns++
-          return false
-        }
-      }
-      const unsure = () => (unknowns > 0 ? `（其中 ${unknowns} 次没拿到准信）` : "")
-
-      // 对照探针：一句完全无害的话。它要是也吃 403，说明「system 短成这样就会被拦」，
-      // 那么下面按句、按片的结论全是假的——先把这条可能性钉死，免得又追着假线索改。
-      const control = !(await blocked("请简短回答。"))
-      const ctl = control ? "" : "（对照探针也被拦，句子级结论不作数）"
-
-      let lo = 0
-      let hi = paras.length - 1
-      // 整段都不拦：那说明要两段凑在一起才拦，二分没戏，直接说清
-      if (!(await blocked(paras.join("\n\n")))) {
-        return { line: `〔定位〕整段 system 重发没被拦（八成跟大小有关）${unsure()}`, healed: null }
-      }
-      let guard = 0
-      while (lo < hi && guard < 8) {
-        guard++
-        const mid = Math.floor((lo + hi) / 2)
-        if (await blocked(paras.slice(lo, mid + 1).join("\n\n"))) hi = mid
-        else lo = mid + 1
-      }
-
-      const para = paras[lo]
-      const head = `第 ${lo + 1}/${paras.length} 段（${para.length} 字）`
-
-      // 段内逐句：单独发就被拦的那句，光它自己就够把网关惹毛
-      const units = para.split(/(?<=[。！？])/u).map((s) => s.trim()).filter((s) => s !== "")
-      if (control && units.length > 1 && units.length <= 14) {
-        const hits = []
-        for (let i = 0; i < units.length; i++) {
-          if (await blocked(units[i])) hits.push(i)
-        }
-        if (hits.length > 0) {
-          // 再往里一层：中文句号切不开英文，那一「句」里往往粘着好几小截。
-          // 单独发就被拦的那一小截才是真凶，也才好只摘它、留下同一句里能用的部分。
-          const frags = units[hits[0]]
-            .split(/(?<=[.。！？\n])/u)
-            .map((s) => s.trim())
-            .filter((s) => s !== "")
-          const fragHits = []
-          if (frags.length > 1 && frags.length <= 12) {
-            for (const f of frags) {
-              if (await blocked(f)) fragHits.push(f)
-            }
-          }
-          const bad = fragHits.length > 0 ? fragHits : hits.map((i) => units[i])
-          for (const b of bad) {
-            if (!knownBadSentences.includes(b)) knownBadSentences.push(b)
-          }
-          const named = bad.map((b) => `「${b.replace(/\s+/g, " ").slice(0, 80)}」`).join(" ｜ ")
-          const where = fragHits.length > 0
-            ? `${head} → 第 ${hits[0] + 1}/${units.length} 句，里头 ${frags.length} 片单发就拦的`
-            : `${head} → 段内 ${units.length} 句里单发就拦的`
-          // 摘掉这几截、其余照留 —— 既要知道是谁，也得让人这一轮能用
-          const healed = paras
-            .map((p, i) => (i === lo ? bad.reduce((t, b) => t.split(b).join(""), p) : p))
-            .join("\n\n")
-            .replace(/[ \t]{2,}/g, " ")
-          return { line: `〔定位〕${where}：${named}${ctl}${unsure()}`, healed }
-        }
-      }
-
-      // 单句都不拦：要么几句凑一起才犯忌，要么重复句惹的。找最短的「从头截到哪」
-      let a = 1
-      let b = para.length
-      let ans = -1
-      while (control && a <= b) {
-        const mid = (a + b) >> 1
-        if (await blocked(para.slice(0, mid))) {
-          ans = mid
-          b = mid - 1
-        } else {
-          a = mid + 1
-        }
-      }
-      if (ans < 0) {
-        return { line: `〔定位〕${head} → 单句、截段都不拦（得几段凑一起才犯忌）${ctl}${unsure()}`, healed: null }
-      }
-      return {
-        line: `〔定位〕${head} → 单句都不拦；截到 ${ans} 字就犯忌：「…${para.slice(Math.max(0, ans - 60), ans)}」${ctl}${unsure()}`,
-        healed: null,
-      }
-    }
-
     // 403/429/5xx 退避重试：风控拒绝多半是瞬时的，隔一两秒再发通常就通了。
     // 每次重试都重新算一遍请求头，让 MarvisExt 里的 nonce 是新的。
     for (let attempt = 0; attempt <= UPSTREAM_RETRIES; attempt++) {
       try {
-        response = await fetch(CHAT_URL, {
+        response = await chatFetch(CHAT_URL, {
           method: "POST",
           headers: requestHeaders(),
           body,
@@ -898,6 +759,10 @@ export class MarvisAdapter {
         })
       } catch (error) {
         const aborted = options.signal?.aborted === true
+        if (error?.code === "GATE_TIMEOUT") {
+          yield { type: "finish", reason: { kind: "error", failure: { message: "同一台设备上还有请求没收尾，闸门等了 10 秒没轮到：等几秒再发", code: "RATE_LIMIT" } } }
+          return
+        }
         yield { type: "finish", reason: { kind: aborted ? "aborted" : "error", failure: { message: `连不上腾讯上游：${error?.message ?? error}`, code: aborted ? "ABORTED" : "TRANSPORT" } } }
         return
       }
@@ -906,12 +771,12 @@ export class MarvisAdapter {
       const text = await response.text().catch(() => "")
       lastStatus = response.status
       failure = withDiagnosis(classifyFailure(response.status, text), response, text)
-      // 网关的 4100406 是「内容里有它不收的东西」——同一份请求重发十次也是同一个结果，
-      // 所以只留一次短退避的重试（挡瞬时抖动），别把 1200+3200 那两笔退避全付掉。
+      // 网关的 4100406 是内容层拒绝：同一份请求重发十次也是同一个结果，
+      // 所以这里不原样重试，直接走下面的「加官方 system 前缀」那一次。
       const rejected = failure.code === "UPSTREAM_REJECTED"
       // 凭证过期重试也没用；参数不合法重试还是同一种错。
-      if (!failure.retryable || attempt >= (rejected ? 1 : UPSTREAM_RETRIES) || options.signal?.aborted === true) break
-      await sleep(rejected ? 600 : (UPSTREAM_BACKOFF_MS[attempt] ?? 3200))
+      if (!failure.retryable || attempt >= (rejected ? 0 : UPSTREAM_RETRIES) || options.signal?.aborted === true) break
+      await sleep(UPSTREAM_BACKOFF_MS[attempt] ?? 3200)
       response = null
     }
 
@@ -924,7 +789,7 @@ export class MarvisAdapter {
         disableNativeImages(`上游对带图的请求回了 HTTP ${lastStatus}`)
         response = null
         try {
-          response = await fetch(CHAT_URL, {
+          response = await chatFetch(CHAT_URL, {
             method: "POST",
             headers: requestHeaders(),
             body: JSON.stringify(buildBody(fallback)),
@@ -932,6 +797,10 @@ export class MarvisAdapter {
           })
         } catch (error) {
           const aborted = options.signal?.aborted === true
+          if (error?.code === "GATE_TIMEOUT") {
+            yield { type: "finish", reason: { kind: "error", failure: { message: "同一台设备上还有请求没收尾，闸门等了 10 秒没轮到：等几秒再发", code: "RATE_LIMIT" } } }
+            return
+          }
           yield { type: "finish", reason: { kind: aborted ? "aborted" : "error", failure: { message: `连不上腾讯上游：${error?.message ?? error}`, code: aborted ? "ABORTED" : "TRANSPORT" } } }
           return
         }
@@ -950,39 +819,22 @@ export class MarvisAdapter {
       const kind = failure ?? { code: "SERVER", message: "上游拒绝了这一轮（拿不到响应）", markBad: false }
       // 只有真的凭证失效才把「鱼·导入凭证」露回来；403 风控不碰通道状态。
       if (kind.markBad === true) markChannelBad(kind.message)
-      // 网关说「非法请求」又不说哪儿非法：自己分一次档，把结论写进报错里
       let extra = ""
       if (kind.code === "UPSTREAM_REJECTED") {
-        // 上一轮已经点过名的句子：这一轮先直接摘掉重发，省掉整轮体检
-        const sysText = firstPayload.messages.find((m) => m?.role === "system")?.content
-        if (knownBadSentences.length > 0 && typeof sysText === "string") {
-          const slim = dropKnownBad(sysText)
-          if (slim !== sysText) {
-            const again = await retryWithSystem(firstPayload, slim, options.signal)
-            if (again !== null) {
-              yield * sseToChunks(again)
-              return
-            }
-            extra += "\n〔已知坏句〕摘掉之后重发：还是没通"
+        // 403 内容过滤：按上游作者实测（magpie-marvis v0.16.0），把官方 Marvis
+        // system 的前 3,350 字放到 system 最前面再试一次，原 system 一个字不动。
+        // 旧的分档/段落二分探针已经删了：它们一口气连打七八个请求，自己撞自己。
+        const prefixed = prependOfficialSystem(firstPayload)
+        if (prefixed !== firstPayload) {
+          const again = await sendPayload(prefixed, options.signal)
+          if (again !== null) {
+            officialPrefixRequired = true
+            yield * sseToChunks(again)
+            return
           }
-        }
-        extra += `\n${await bisect(firstPayload)}`
-        // 分档说「去 system 就通」时，继续把 system 段落二分到底、再点名到句
-        if (/去 system：通/.test(extra)) {
-          const located = await locateSystem(firstPayload)
-          if (located.line !== "") extra += `\n${located.line}`
-          // 定位到的句子摘掉，把这一轮真的重发一次：通了就直接接着跑，不用再等一个包
-          if (typeof located.healed === "string" && located.healed !== "") {
-            const healed = await retryWithSystem(firstPayload, located.healed, options.signal)
-            if (healed !== null) {
-              // 通了：把定位结论摆在回答前面（这一轮能用，同时让人知道是哪句惹的）
-              yield { type: "block-start", index: 0, blockType: "text" }
-              yield { type: "text-delta", index: 0, text: `${located.line}\n\n` }
-              yield * sseToChunks(healed, 1)
-              return
-            }
-            extra += "\n〔应急〕摘掉那几句重发：还是没通"
-          }
+          extra += "\n〔官方前缀〕加在 system 最前面重试一次：还是没通"
+        } else {
+          extra += "\n〔官方前缀〕已经在 system 最前面，这一轮仍被拒"
         }
       }
       yield { type: "finish", reason: { kind: "error", failure: { message: `${kind.message}${extra}`, code: kind.code } } }

@@ -3,7 +3,7 @@
 // 定位（0.9.0，2026-12-20 起）：**备用**。主模型现在自己吃 image_url，图直接发过去就行
 // （见 native-images.js）。这条路留在两处用到：
 //   ① 上游哪天对带图的请求回 400/413，适配器自动退回「路径 + 这个通道」；
-//   ② 模型自己判断想再细看某张图（工具名还是 jiajia_look）。
+//   ② 模型自己判断想再细看某张图（工具名 znvs_look）。
 // 换句话说：通道没废，只是不再挡在每一轮前面。
 //
 // 跟电脑端那份 vision 是同一套思路，区别只有两处：
@@ -17,6 +17,7 @@ import path from "node:path"
 import { readAccount } from "./marvis/auth.js"
 import { VISION_SLOT, models, BASE } from "./marvis/consts.js"
 import { llmHeaders } from "./marvis/protocol.js"
+import { gatedFetch, gateKeyOf } from "./marvis/request-gate.js"
 
 const CHAT_URL = `${BASE}/v1/chat/completions`
 /** 上游对单次请求体有上限，粗估 10MB 够用，超了先压。 */
@@ -158,7 +159,7 @@ async function ask({ account, reads, prompt, maxTokens, signal, timeoutMs }) {
   const t0 = Date.now()
   let res
   try {
-    res = await fetch(CHAT_URL, {
+    res = await gatedFetch(gateKeyOf(account), CHAT_URL, {
       method: "POST",
       headers: { ...llmHeaders(account, { model: VISION_SLOT }), "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(payload),
@@ -211,7 +212,7 @@ async function ask({ account, reads, prompt, maxTokens, signal, timeoutMs }) {
 export async function analyzeImages({ account, filePaths, question = "", maxTokens, signal }) {
   const list = Array.isArray(filePaths) ? filePaths.filter((p) => typeof p === "string" && p.trim() !== "") : []
   if (list.length === 0) return { ok: false, reason: "没给图" }
-  if (!accountReady(account)) return { ok: false, reason: "还没登录腾讯的鱼，先登录再让佳佳看" }
+  if (!accountReady(account)) return { ok: false, reason: "还没登录腾讯的鱼，先登录再让 ZNVS 看图" }
 
   const reads = []
   for (const p of list) {
@@ -235,7 +236,7 @@ export async function analyzeImages({ account, filePaths, question = "", maxToke
 
 /** 让视觉模型看一张图。 */
 export async function analyzeImage({ account, filePath, question = "", maxTokens, signal }) {
-  if (!accountReady(account)) return { ok: false, reason: "还没登录腾讯的鱼，先登录再让佳佳看" }
+  if (!accountReady(account)) return { ok: false, reason: "还没登录腾讯的鱼，先登录再让 ZNVS 看图" }
   const read = readImageAsDataUrl(filePath)
   if (read.ok !== true) return read
 
@@ -253,6 +254,6 @@ export async function analyzeImage({ account, filePath, question = "", maxTokens
 /** 用当前登录的账号看（省得调用方每次自己取）。 */
 export async function lookWithCurrentAccount(opts) {
   const account = readAccount()
-  if (account === null) return { ok: false, reason: "还没登录腾讯的鱼，先登录再让佳佳看" }
+  if (account === null) return { ok: false, reason: "还没登录腾讯的鱼，先登录再让 ZNVS 看图" }
   return analyzeImages({ ...opts, account })
 }

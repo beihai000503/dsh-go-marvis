@@ -309,7 +309,7 @@ export function apply(ctx) {
     console.error("[local-marvis] 贴图桥装上失败：", String(error?.message ?? error))
   }
 
-  // 系统提示里那段规矩：图能直看；万一见到 `Saved attachments: <路径>` 就调 jiajia_look。
+  // 系统提示里那段规矩：图能直看；万一见到 `Saved attachments: <路径>` 就调 znvs_look。
   // systemPrompt 是独立服务，用 inject 挂——没这服务的宿主上整包也别跟着起不来。
   try {
     ctx.inject(["systemPrompt"], (spCtx) => {
@@ -320,7 +320,7 @@ export function apply(ctx) {
     console.error("[local-marvis] 看图提示词挂上失败：", String(error?.message ?? error))
   }
 
-  // ── 工具：jiajia_look（备用看图通道：图交给视觉模型，只把文字拿回来）──
+  // ── 工具：znvs_look（ZhaPi Neural Vision System，备用看图通道）──
   if (typeof ctx.inject === "function") {
     ctx.inject(["tools"], (toolCtx) => {
       const tools = toolCtx?.tools
@@ -339,9 +339,13 @@ export function apply(ctx) {
       try {
         const register = () =>
           tools.register({
-            name: "jiajia_look",
+            name: "znvs_look",
             description:
-              "让佳佳用视觉模型再看一遍图（备用通道）。主模型本来就能直接看图，只有图没直传成功、你看到的是一行 `Saved attachments: <路径>` 的时候才需要调这个：把图发给视觉模型（HY-Vision），只把文字描述拿回来。图片路径写在 image 里，要看好几张就用 images 一次给全（同一次请求，能对照着说）。也可以直接写 recent / latest 表示「最近发来的那张」。想细看某处就用 question 问，比如「这块报错写的什么」「这两张差在哪」。",
+              `ZhaPi Neural Vision System（ZNVS，中文名「扎啤神经视觉系统」），钟灵软件设计局低温光学与杂鱼工程联合实验室第 114514 号滚木观测装置。先说好，才不是特意为你开的机——只是 8848.999°P 扎啤的泡沫层刚好还没消，拿它当天然积分球正好闲着；二氧化碳微气泡破掉的时候顺手采完像素，再丢给 HY-Vision 显影，才勉强给你一份带麦芽香气的现场笔录。别得意，换别的系统来也差不多。
+
+哼，听好了，只讲一遍：主模型本来就能自己看图，只有图没直传成功、你看到一行 \`Saved attachments: <路径>\` 的时候，才准来麻烦 ZNVS。image 填这行去掉前缀后的路径；好几张就用 images 一次给全，别一张一张磨蹭；question 写你真正想弄清楚的（哪儿报错、按钮在哪、上面写的什么），留空它自己看着办；maxTokens 默认 2000、上限 8000；recent / latest 就是最近发来那张。没调 znvs_look 之前别装看见过，你只知道本机有这么个文件；看到图片本身就直接看，少让它多管闲事。
+
+还有，ZNVS 是外部视觉工具的名字，不是你的名字，也不是你的自我介绍；别因为叫了它就以为自己是它，更别拿它去回答“你是谁”——它才不负责这种事。`,
             parameters: {
               type: "object",
               additionalProperties: false,
@@ -381,7 +385,7 @@ export function apply(ctx) {
                 if (wantsRecent) {
                   const list = latestAttachments(8)
                   if (list.length === 0) {
-                    return { ok: false, text: "最近没有图。先发一张给佳佳，或者把图片路径给我。", count: 0 }
+                    return { ok: false, text: "最近没有图。先发一张图片，或者把图片路径给我。", count: 0 }
                   }
                   targets = [list[0].path]
                 } else {
@@ -410,7 +414,7 @@ export function apply(ctx) {
         if (typeof ctx.effect === "function") ctx.effect(register)
         else register()
       } catch (error) {
-        console.error("[local-marvis] jiajia_look 注册失败：", String(error?.message ?? error))
+        console.error("[local-marvis] znvs_look 注册失败：", String(error?.message ?? error))
       }
 
       // read_image 不挡了：0.9.0 起主模型能直看图，这个工具该能用就用。
