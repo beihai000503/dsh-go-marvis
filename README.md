@@ -1,4 +1,11 @@
-# dsh-go-marvis
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-zhongling-light.svg">
+    <img src="docs/logo-zhongling.svg" alt="钟灵航空工业与软件集团 · 钟灵软件设计局" width="820">
+  </picture>
+</p>
+
+<h1 align="center">dsh-go-marvis</h1>
 
 把腾讯 **Marvis（鱼）** 接进 **DeepSeek Harness（DSH Go）** 的安卓端插件，外加一个只负责「拿凭证」的独立登录 App，和对手机外壳的改动补丁。
 
