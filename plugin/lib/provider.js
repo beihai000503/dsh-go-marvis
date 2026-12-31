@@ -16,6 +16,7 @@ import { ROUTE, ROUTE_LABEL } from "./route.js"
 import { writeFileSync } from "node:fs"
 import { gatedFetch, gateKeyOf } from "./marvis/request-gate.js"
 import { prependOfficialSystem } from "./marvis/system-prefix.js"
+import { buildToolProxy, decodeProxyToolCall } from "./marvis/tool-proxy.js"
 
 export { ROUTE, ROUTE_LABEL }
 
@@ -98,7 +99,7 @@ const STREAM_SLICE_CHARS = 28
 const STREAM_SLICE_INTERVAL_MS = 12
 
 /** SSE → StreamChunk。 */
-async function* sseToChunks(response, startIndex = 0) {
+async function* sseToChunks(response, startIndex = 0, toolProxy = null) {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buf = ""
@@ -110,6 +111,7 @@ async function* sseToChunks(response, startIndex = 0) {
   // 发完它、后面还有排队的内容时，等一个节拍再发下一片。
   const queue = []
   const push = (c, pace = false) => { if (c) queue.push({ chunk: c, pace }) }
+  const pendingTools = new Map()
 
   const slot = (key, kind) => {
     const existing = openBlocks.get(key)
@@ -169,6 +171,21 @@ async function* sseToChunks(response, startIndex = 0) {
     const namePart = block.name !== "" ? { name: block.name } : {}
     return { type: "tool-call-delta", index: block.index, id: block.id ?? "", ...namePart, argumentsDelta: args }
   }
+  const flushProxyToolCalls = () => {
+    if (pendingTools.size === 0) return
+    const entries = [...pendingTools.values()].sort((a, b) => a.index - b.index)
+    pendingTools.clear()
+    for (const entry of entries) {
+      const resolved = decodeProxyToolCall(entry.name, entry.args, toolProxy?.realNames)
+      const chunk = emitToolCall({
+        index: entry.index,
+        id: entry.id,
+        type: "function",
+        function: { name: resolved.name, arguments: resolved.arguments || "{}" },
+      })
+      if (chunk) push(chunk)
+    }
+  }
 
   const feed = (payload) => {
     if (payload?.usage) {
@@ -187,8 +204,27 @@ async function* sseToChunks(response, startIndex = 0) {
       const reasoning = delta.reasoning_content ?? delta.reasoning ?? delta.reasoning_text
       if (typeof reasoning === "string" && reasoning !== "") emitReasoning(reasoning)
       if (typeof delta.content === "string" && delta.content !== "") emitText(delta.content)
-      for (const call of delta.tool_calls ?? []) push(emitToolCall(call))
-      if (choice.finish_reason) finish = choice.finish_reason
+      const toolCalls = delta.tool_calls ?? []
+      if (toolProxy && toolCalls.length > 0) {
+        for (const call of toolCalls) {
+          const idx = Number.isFinite(call?.index) ? call.index : 0
+          let entry = pendingTools.get(idx)
+          if (!entry) {
+            entry = { index: idx, id: "", type: "function", name: "", args: "" }
+            pendingTools.set(idx, entry)
+          }
+          if (typeof call?.id === "string" && call.id !== "") entry.id = call.id
+          if (typeof call?.type === "string" && call.type !== "") entry.type = call.type
+          if (typeof call?.function?.name === "string") entry.name += call.function.name
+          if (typeof call?.function?.arguments === "string") entry.args += call.function.arguments
+        }
+      } else {
+        for (const call of toolCalls) push(emitToolCall(call))
+      }
+      if (choice.finish_reason) {
+        finish = choice.finish_reason
+        flushProxyToolCalls()
+      }
     }
   }
 
@@ -209,12 +245,16 @@ async function* sseToChunks(response, startIndex = 0) {
         buf = buf.slice(nl + 1)
         if (!line.startsWith("data:")) continue
         const data = line.slice(5).trim()
-        if (data === "" || data === "[DONE]") continue
+        if (data === "" || data === "[DONE]") {
+          if (data === "[DONE]") flushProxyToolCalls()
+          continue
+        }
         let p
         try { p = JSON.parse(data) } catch { continue }
         feed(p)
       }
     }
+    flushProxyToolCalls()
     for (const block of openBlocks.values()) {
       if (block.kind === "tool-call") {
         yield { type: "block-end", index: block.index, block: { type: "tool-call", id: block.id ?? "", name: block.name ?? "", arguments: block.args === "" ? "{}" : block.args } }
@@ -682,6 +722,7 @@ export class MarvisAdapter {
     if (bridged !== null) workingMessages = bridged
 
     /** 把一份消息拼成请求体。换图重发的时候要用同一个拼法，别走样。 */
+    let activeToolProxy = null
     const buildBody = (list) => {
       // 发出去之前把那句被上游拦掉的自我介绍换掉（见 DSH_IDENTITY 的注释）。
       const chatMessages = toChatMessages(list).map((m) =>
@@ -697,9 +738,17 @@ export class MarvisAdapter {
         stream_options: { include_usage: true },
       }
       const allTools = toTools(options.tools)
-      const tools = toolMode === "none"
+      let tools = toolMode === "none"
         ? []
         : toolMode === "safe" ? allTools.filter(isSafeUpstreamTool) : allTools
+      activeToolProxy = null
+      if (tools.length > 2 && process.env.MARVIS_TOOL_PROXY !== "0") {
+        const proxy = buildToolProxy(tools)
+        if (proxy) {
+          activeToolProxy = proxy
+          tools = [proxy.tool]
+        }
+      }
       if (tools.length > 0) payload.tools = tools
       if (Number.isFinite(options.maxTokens) && options.maxTokens > 0) payload.max_tokens = options.maxTokens
       if (typeof options.temperature === "number") payload.temperature = options.temperature
@@ -826,7 +875,7 @@ export class MarvisAdapter {
         }
         if (response.ok) {
           markChannelOk()
-          yield * sseToChunks(response)
+          yield * sseToChunks(response, 0, activeToolProxy)
           return
         }
         const text = await response.text().catch(() => "")
@@ -865,7 +914,7 @@ export class MarvisAdapter {
           if (again !== null) {
             officialPrefixRequired = true
             if (cand.mode !== null) toolMode = cand.mode
-            yield * sseToChunks(again)
+            yield * sseToChunks(again, 0, activeToolProxy)
             return
           }
           extra += `\n〔降级〕${cand.label}：还是没通`
@@ -877,7 +926,7 @@ export class MarvisAdapter {
     }
     // 上游接了这轮对话，通道就是通的。
     markChannelOk()
-    yield * sseToChunks(response)
+    yield * sseToChunks(response, 0, activeToolProxy)
   }
 }
 
