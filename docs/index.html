@@ -317,6 +317,15 @@ footer a{color:var(--primary)}
 .rel-empty{padding:14px 0;font-size:13.5px;color:var(--on-surface-variant)}
 .rel-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--tertiary);margin-right:7px;vertical-align:1px}
 .rel-dot.is-stale{background:var(--error)}
+.rel-history{margin:2px 0 4px;border-top:1px solid var(--outline-variant);padding:8px 0 2px}
+.rel-history summary{cursor:pointer;font-size:13.5px;font-weight:600;color:var(--primary);padding:4px 0;list-style:none}
+.rel-history summary::-webkit-details-marker{display:none}
+.rel-history summary::before{content:"▸ ";display:inline-block}
+.rel-history[open] summary::before{content:"▾ ";}
+.rel-history-list{margin-top:6px;max-height:360px;overflow:auto;padding-right:4px}
+.rel-hist-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:10px 0 4px;font-size:12.5px;color:var(--on-surface-variant)}
+.rel-hist-head a{font-weight:700;color:var(--primary);text-decoration:none}
+.rel-hist-head a:hover{text-decoration:underline}
 
 /* ---------- 动效 ---------- */
 .reveal{opacity:0;transform:translateY(14px);transition:opacity .5s var(--ease),transform .5s var(--ease)}
@@ -471,8 +480,8 @@ footer a{color:var(--primary)}
     <div class="sec-head reveal">
       <div>
         <p class="sec-label">实时同步 GitHub Releases</p>
-        <h2>两块，各自的最新一版</h2>
-        <p>这一块每次打开页面都去问一次 GitHub，把预装包、鱼登录各自最近的一版挑出来——所以站点不用重建，发了新 Release 刷新就能看到。拉不到（断网、或匿名接口的额度用完）就退回页面里写死的版本，下面会标红说明。</p>
+        <h2>最新版在这儿，旧版也都在</h2>
+        <p>这一块每次打开页面都去问一次 GitHub，把预装包、鱼登录各自最近的一版挑出来，并在下面列出<strong>全部历史版本</strong>——所以站点不用重建，发了新 Release 刷新就能看到；旧版和外挂登录器也不会再被前十名挡在外面。拉不到（断网、或匿名接口的额度用完）就退回页面里写死的版本，下面会标红说明。</p>
       </div>
     </div>
 
@@ -484,6 +493,10 @@ footer a{color:var(--primary)}
       <div class="rel-list" id="relList">
         <div class="rel-empty">等 GitHub 回话…</div>
       </div>
+      <details class="rel-history" id="relHistory">
+        <summary>全部版本 / 历史归档（加载中…）</summary>
+        <div class="rel-history-list" id="relHistoryList"></div>
+      </details>
       <div class="rel-foot" id="relFoot">
         全部发布： <a href="https://github.com/beihai000503/dsh-go-marvis/releases">github.com/beihai000503/dsh-go-marvis/releases</a>
       </div>
@@ -617,7 +630,29 @@ tools\build-apk.cmd
      注意：匿名调接口是每 IP 每小时 60 次，正常看页面足够；真被限了也只是
      "退回到写死的版本"，不会白屏。 */
   var REPO = "beihai000503/dsh-go-marvis";
-  var API = "https://api.github.com/repos/" + REPO + "/releases?per_page=20";
+  var API = "https://api.github.com/repos/" + REPO + "/releases?per_page=100";
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function fetchReleases() {
+    var out = [];
+    function page(n) {
+      return fetch(API + "&page=" + n, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (list) {
+          if (!Array.isArray(list)) throw new Error("发布列表格式不对");
+          out = out.concat(list);
+          if (list.length === 100 && n < 10) return page(n + 1);
+          return out;
+        });
+    }
+    return page(1);
+  }
 
   function humanSize(n) {
     if (typeof n !== "number") return "";
@@ -708,7 +743,7 @@ tools\build-apk.cmd
     });
   }
 
-  function renderRelease(files, syncedAt) {
+  function renderRelease(files, syncedAt, all) {
     var main = files.filter(function (f) { return /dsh-go/i.test(f.name); })[0] || files[0];
     var mainVer = main && main.ver ? main.ver.join(".") : null;
     document.getElementById("relTag").textContent = mainVer ? "v" + mainVer : (main ? main.tag : "—");
@@ -731,6 +766,35 @@ tools\build-apk.cmd
       Array.prototype.forEach.call(document.querySelectorAll("[data-live-href]"), function (a) {
         a.setAttribute("href", main.url);
       });
+    }
+
+    // 全部历史版本：不筛最新，按发布顺序把每个 Release 的每个文件都列出来
+    var history = document.getElementById("relHistory");
+    var historyList = document.getElementById("relHistoryList");
+    if (history && historyList && Array.isArray(all)) {
+      var rels = all.filter(function (r) { return !r.draft; }).slice().sort(function (a, b) {
+        return (Date.parse(b.published_at || b.created_at || 0) || 0) - (Date.parse(a.published_at || a.created_at || 0) || 0);
+      });
+      var historyHtml = "";
+      var fileCount = 0;
+      var releaseCount = 0;
+      rels.forEach(function (rel) {
+        var assets = (rel.assets || []).filter(function (a) { return a.state === "uploaded"; });
+        if (!assets.length) return;
+        releaseCount += 1;
+        historyHtml += '<div class="rel-hist-head"><a href="' + esc(rel.html_url) + '" target="_blank" rel="noopener">' + esc(rel.tag_name) + '</a><span>' + esc(rel.name || "") + '</span></div>';
+        assets.forEach(function (a) {
+          fileCount += 1;
+          historyHtml += '<div class="rel-row">' +
+            '<span class="rel-name" title="' + esc(a.name + " · " + rel.tag_name) + '">' + esc(a.name) + '</span>' +
+            '<span class="rel-size">' + humanSize(a.size) + '</span>' +
+            '<a class="rel-dl" href="' + esc(a.browser_download_url) + '">下载</a>' +
+          '</div>';
+        });
+      });
+      historyList.innerHTML = historyHtml || '<div class="rel-empty">没有可下载的历史文件。</div>';
+      history.querySelector("summary").textContent = "全部版本 / 历史归档（" + releaseCount + " 个 Release · " + fileCount + " 个文件）";
+      history.style.display = "";
     }
 
     var allNames = files.map(function (f) { return f.name; }).join("\n");
@@ -765,19 +829,17 @@ tools\build-apk.cmd
         '<span class="rel-size">223 KB</span>' +
         '<a class="rel-dl" href="' + latest + '">下载</a>' +
       '</div>';
+    var history = document.getElementById("relHistory");
+    if (history) history.style.display = "none";
   }
 
   if (!window.fetch) {
     renderStale("浏览器太老");
   } else {
-    fetch(API, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } })
-      .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
+    fetchReleases()
       .then(function (all) {
         if (!Array.isArray(all) || !all.length) throw new Error("还没有发布记录");
-        renderRelease(pickLatest(flatten(all)), new Date().toLocaleString("zh-CN", { hour12: false }));
+        renderRelease(pickLatest(flatten(all)), new Date().toLocaleString("zh-CN", { hour12: false }), all);
       })
       .catch(function (e) { renderStale(e && e.message ? e.message : "网络不通"); });
   }
