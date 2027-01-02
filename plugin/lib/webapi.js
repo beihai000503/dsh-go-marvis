@@ -9,6 +9,7 @@ import path from "node:path"
 
 import { BASE, models } from "./marvis/consts.js"
 import {
+  applyAccountFingerprint,
   exchangeCode,
   fetchProfile,
   fetchWallet,
@@ -238,6 +239,8 @@ export function installWebApi(ctx) {
             const openid = String(body?.openid ?? "").trim()
             const picked = setActiveAccount(openid)
             if (picked === null) return sendJson(res, { ok: false, reason: "没有这个账号" })
+            // setActiveAccount 里已经把指纹换成这个号自己的了，这里把结果报给界面
+            const fingerprint = applyAccountFingerprint(picked)
             let renewError = ""
             if (Number(picked.expiresAt ?? 0) - Date.now() < 5 * 60_000) {
               try {
@@ -246,7 +249,7 @@ export function installWebApi(ctx) {
                 renewError = String(error?.message ?? error)
               }
             }
-            return sendJson(res, { ok: true, renewError, account: await summary() })
+            return sendJson(res, { ok: true, renewError, fingerprint, account: await summary() })
           }),
         }),
       "local-marvis.switch-route",

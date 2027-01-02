@@ -9,7 +9,7 @@ import { DEFAULT_MODEL, canonicalModelId, models } from "./marvis/consts.js"
 import { CHAT_URL, llmHeaders } from "./marvis/protocol.js"
 import { ensureAccount } from "./marvis/auth.js"
 import { markChannelBad, markChannelOk } from "./marvis/channel.js"
-import { qimei36Info, qimeiFile } from "./marvis/fingerprint.js"
+import { mintQimeiFor, qimei36Info, qimeiFile } from "./marvis/fingerprint.js"
 import { disableNativeImages, hydrateMessages, nativeImagesEnabled } from "./native-images.js"
 import { pathifyMessages } from "./pathify.js"
 import { ROUTE, ROUTE_LABEL } from "./route.js"
@@ -17,6 +17,7 @@ import { writeFileSync } from "node:fs"
 import { gatedFetch, gateKeyOf } from "./marvis/request-gate.js"
 import { prependOfficialSystem } from "./marvis/system-prefix.js"
 import { buildToolProxy, decodeProxyToolCall } from "./marvis/tool-proxy.js"
+import { prepareTextBridgeRequest, restoreTextBridgeResponse } from "./marvis/text-bridge.js"
 
 export { ROUTE, ROUTE_LABEL }
 
@@ -723,6 +724,8 @@ export class MarvisAdapter {
 
     /** 把一份消息拼成请求体。换图重发的时候要用同一个拼法，别走样。 */
     let activeToolProxy = null
+    /** 本轮走文本桥时摊平的原始工具表（响应里还原 <tool_call> 用）；不走桥为 null。 */
+    let bridgedTools = null
     const buildBody = (list) => {
       // 发出去之前把那句被上游拦掉的自我介绍换掉（见 DSH_IDENTITY 的注释）。
       const chatMessages = toChatMessages(list).map((m) =>
@@ -742,7 +745,14 @@ export class MarvisAdapter {
         ? []
         : toolMode === "safe" ? allTools.filter(isSafeUpstreamTool) : allTools
       activeToolProxy = null
-      if (tools.length > 2 && process.env.MARVIS_TOOL_PROXY !== "0") {
+      bridgedTools = null
+      // 2027-01-02 上游：/v1/chat/completions 拒绝任何非空 tools 字段，system 只放行
+      // 字面量 "Hello"（或完整官方模板）。有工具时改走文本桥：system 固定 Hello，
+      // 原 system + 工具目录折进前置 user，历史 tool_calls 摊平成文本；响应侧
+      // 把正文里的 <tool_call> 还原回标准 tool_calls。工具目录已经摊成文字，
+      // dsh_tool 目录代理这层就不需要了。纯聊天（无工具）仍走原来的路。
+      const useBridge = process.env.MARVIS_TEXT_BRIDGE !== "0" && tools.length > 0
+      if (!useBridge && tools.length > 2 && process.env.MARVIS_TOOL_PROXY !== "0") {
         const proxy = buildToolProxy(tools)
         if (proxy) {
           activeToolProxy = proxy
@@ -766,6 +776,10 @@ export class MarvisAdapter {
       if (needFloor !== undefined && !(Number(payload.max_tokens) >= needFloor)) {
         payload.max_tokens = needFloor
       }
+      if (useBridge) {
+        bridgedTools = tools
+        return prepareTextBridgeRequest(payload)
+      }
       return officialPrefixRequired ? prependOfficialSystem(payload) : payload
     }
 
@@ -777,6 +791,16 @@ export class MarvisAdapter {
 
     /** 每次重试都重算一遍：MarvisExt 里的 nonce 得是新的。 */
     const requestHeaders = () => ({ ...llmHeaders(account, { model: slot }), accept: "text/event-stream" })
+
+    /** 文本桥请求：响应里的 <tool_call> 文本还原成标准 tool_calls 再交给 SSE 解析。 */
+    const bridgedResponse = async (resp) => {
+      if (!bridgedTools) return resp
+      try {
+        return await restoreTextBridgeResponse(resp, { wantsStream: true, tools: bridgedTools })
+      } catch {
+        return resp
+      }
+    }
 
     /** 把失败加上诊断尾巴（回包摘要 + 请求体大小 + 指纹来源）。 */
     const withDiagnosis = (kind, resp, replyText, requestBody = body, payload = firstPayload) => {
@@ -875,7 +899,7 @@ export class MarvisAdapter {
         }
         if (response.ok) {
           markChannelOk()
-          yield * sseToChunks(response, 0, activeToolProxy)
+          yield * sseToChunks(await bridgedResponse(response), 0, activeToolProxy)
           return
         }
         const text = await response.text().catch(() => "")
@@ -889,6 +913,26 @@ export class MarvisAdapter {
       // 只有真的凭证失效才把「鱼·导入凭证」露回来；403 风控不碰通道状态。
       if (kind.markBad === true) markChannelBad(kind.message)
       let extra = ""
+
+      // 指纹被风控拦了：自己换一枚真指纹，再试一次。
+      // 4100404 多半是这个号这枚 qimei 被盯上了；换盐就是新号（同一枚 MAC
+      // 申请几次都回同一个号，实测过）。只换一次，免得反复冲风控。
+      if (kind.code === "RISK_BLOCKED" && account?.openid) {
+        const fresh = await mintQimeiFor(String(account.openid), { forceNew: true }).catch(() => "")
+        if (fresh !== "") {
+          extra += `\n〔自愈〕指纹被拦，已换一枚 ${fresh.slice(0, 6)}…${fresh.slice(-4)} 重试`
+          const again = await sendPayload(buildBody(workingMessages), options.signal)
+          if (again !== null) {
+            markChannelOk()
+            yield * sseToChunks(await bridgedResponse(again), 0, activeToolProxy)
+            return
+          }
+          extra += "\n〔自愈〕换指纹后仍没通"
+        } else {
+          extra += "\n〔自愈〕想换指纹但没申到新的"
+        }
+      }
+
       if (kind.code === "UPSTREAM_REJECTED") {
         // 403 内容过滤：先试官方 system 前缀；再试只保留上游肯放行的工具；
         // 还不行就整轮去掉 tools。旧的分档/段落二分探针已删，别一口气乱打。
@@ -914,7 +958,7 @@ export class MarvisAdapter {
           if (again !== null) {
             officialPrefixRequired = true
             if (cand.mode !== null) toolMode = cand.mode
-            yield * sseToChunks(again, 0, activeToolProxy)
+            yield * sseToChunks(await bridgedResponse(again), 0, activeToolProxy)
             return
           }
           extra += `\n〔降级〕${cand.label}：还是没通`
@@ -926,7 +970,7 @@ export class MarvisAdapter {
     }
     // 上游接了这轮对话，通道就是通的。
     markChannelOk()
-    yield * sseToChunks(response, 0, activeToolProxy)
+    yield * sseToChunks(await bridgedResponse(response), 0, activeToolProxy)
   }
 }
 

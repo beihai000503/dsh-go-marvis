@@ -15,7 +15,9 @@
 import { models } from "./marvis/consts.js"
 import { qimei36Info, setQimei36 } from "./marvis/fingerprint.js"
 import {
+  applyAccountFingerprint,
   ensureAccount,
+  ensureAccountFingerprint,
   exchangeCode,
   fetchProfile,
   fetchWallet,
@@ -498,11 +500,18 @@ export function apply(ctx) {
             signal?.throwIfAborted?.()
             if (account.nickname === "") await fetchProfile(account).catch(() => null)
             signal?.throwIfAborted?.()
+            // 这个号还带着「编包机器那枚」时，现向 snowflake 申请一枚真指纹。
+            // 等这一下再往下走：不然第一轮聊天还是拿错的那枚出门（4100404）。
+            const minted = await ensureAccountFingerprint(account).catch(() => "")
+            if (minted !== "") account = { ...account, qimei36: minted }
+            signal?.throwIfAborted?.()
             // 存好了先当通道是通的；真查一遍更有把握，查不动也先算通（别让用户以为没登上）
             markChannelOk()
             void probeChannel().then(() => syncImport())
             return {
-              toast: isZh ? `登录成功：${accountLine()}` : `Signed in: ${accountLine()}`,
+              toast: isZh
+                ? `登录成功：${accountLine()}${minted === "" ? "（指纹没申到，先按盘上那枚）" : " · 指纹已申请"}`
+                : `Signed in: ${accountLine()}`,
               copy: accountLine(),
             }
           } catch (error) {
@@ -749,17 +758,36 @@ export function apply(ctx) {
           if (openid === "") return { toast: "没认出要切哪个账号" }
           const picked = setActiveAccount(openid)
           if (picked === null) return { toast: "没这个账号（可能刚被删了）" }
+          // setActiveAccount 里已经把这个号自己的指纹换上了；这里再确认一次，
+          // 顺便把通道重新探一遍——上一个号的 bad 状态不该留给新号。
+          let fp = applyAccountFingerprint(picked)
+          // 这个号当初没申到（断网、上游抽风）：这次切回来顺手补申一枚，
+          // 后台跑、不堵切换，回来再把通道探一遍。
+          if (fp === "") {
+            void ensureAccountFingerprint(picked)
+              .then((minted) => {
+                if (minted !== "") void probeChannel().then(() => syncImport())
+                syncImport()
+              })
+              .catch(() => null)
+          }
+          markChannelOk()
+          void probeChannel().then(() => syncImport())
+          syncImport()
           // 用刚切过去那条的名字，别读 accountLine()——它里头会判 token 在不在，
           // 号是好的但还没换过 token 的时候会被写成「未登录」。
           const who = picked.nickname || `${picked.openid.slice(0, 6)}…`
           const kind = picked.loginType === "2" ? "微信" : "QQ"
-          return { toast: `已切到 ${kind}·${who}`, refresh: true }
+          const fpLine = fp === "" ? "" : ` · 指纹 ${fp.slice(0, 6)}…${fp.slice(-4)}`
+          return { toast: `已切到 ${kind}·${who}${fpLine}`, refresh: true }
         },
         signout: () => {
+          // signOut 里会顺带把指纹缓存清掉：下一个登录的号要按它自己的来，
+          // 不能接着用刚才那个号那枚（同号不同设备 / 换号都会 4100404）。
           signOut()
           markChannelBad("已退出登录")
           syncImport()
-          return { toast: "已退出登录", refresh: true }
+          return { toast: "已退出登录（指纹缓存也清了）", refresh: true }
         },
       },
     })

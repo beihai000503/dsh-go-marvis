@@ -19,6 +19,14 @@ import {
   WALLET_PATH,
 } from "./consts.js"
 import { businessHeaders, ualSignature } from "./protocol.js"
+import {
+  fingerprintOwner,
+  markFingerprintOwner,
+  mintQimeiFor,
+  qimei36,
+  resetQimei,
+  useQimeiOf,
+} from "./fingerprint.js"
 
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), ".dsh")
 const AUTH_DIR = path.join(DSH_HOME, "marvis-mobile")
@@ -65,10 +73,28 @@ export function readAccount() {
 
 export function saveAccount(account) {
   const state = readState()
-  state.accounts[account.openid] = { ...state.accounts[account.openid], ...account }
+  const merged = { ...state.accounts[account.openid], ...account }
+  // 每个号自带一枚「当时用的」指纹：切号时跟着换，别让新号拿上一个号那枚出门。
+  //
+  // 但只接「确实属于这个号」的那枚：盘上这枚若是别的号申的（或者压根不知道
+  // 谁申的，比如编包机器那枚），就不记到它名下——留空，让导入时的
+  // ensureAccountFingerprint 知道它还缺一枚，去现申请。
+  if (!/^[0-9a-f]{36}$/i.test(String(merged.qimei36 ?? ""))) {
+    try {
+      const owner = fingerprintOwner()
+      if (owner !== "" && owner === String(account.openid ?? "")) {
+        merged.qimei36 = qimei36()
+      } else {
+        delete merged.qimei36
+      }
+    } catch {
+      delete merged.qimei36
+    }
+  }
+  state.accounts[account.openid] = merged
   state.active = account.openid
   writeState(state)
-  return account
+  return merged
 }
 
 /** 本地存着的所有账号（不带 token，只够画列表用）。 */
@@ -93,7 +119,49 @@ export function setActiveAccount(openid) {
   if (id === "" || state.accounts[id] === undefined) return null
   state.active = id
   writeState(state)
+  // 指纹跟着号走：这个号记着自己的那枚就换上，没记就退回盘上兜底。
+  applyAccountFingerprint(state.accounts[id])
   return state.accounts[id]
+}
+
+/**
+ * 把「这个号的指纹」装到当前进程里。
+ *
+ * 少了这一步，切完号第一轮还是拿上一个号那枚出门，上游直接 4100404 ——
+ * 2027-01-02 手机上撞的就是这个。号上没存过指纹，就把缓存丢掉走盘上兜底。
+ */
+export function applyAccountFingerprint(account) {
+  const own = String(account?.qimei36 ?? "").trim().toLowerCase()
+  if (/^[0-9a-f]{36}$/.test(own) && useQimeiOf(own) !== null) {
+    markFingerprintOwner(String(account?.openid ?? ""))
+    return own
+  }
+  resetQimei()
+  return ""
+}
+
+/**
+ * 给一个号弄一枚真指纹：它自己带就用它的，没带就现向上游申请。
+ *
+ * 申请是在 openid 上派生 MAC 去 snowflake 换，换回来的就是「Beacon 真发过」那种；
+ * 换不到（断网、上游变了）返回空串，调用方照常走盘上兜底，不至于卡住登录。
+ *
+ * @param {{ openid?: string, qimei36?: string }} account
+ * @returns {Promise<string>}
+ */
+export async function ensureAccountFingerprint(account) {
+  const own = String(account?.qimei36 ?? "").trim().toLowerCase()
+  if (/^[0-9a-f]{36}$/.test(own) && useQimeiOf(own) !== null) return own
+  const openid = String(account?.openid ?? "").trim()
+  if (openid === "") return ""
+  const minted = await mintQimeiFor(openid).catch(() => "")
+  if (minted === "") {
+    resetQimei()
+    return ""
+  }
+  // 记到这个号名下，下次切回来直接用，不再申请
+  saveAccount({ ...account, qimei36: minted })
+  return minted
 }
 
 /** 删掉指定账号（不影响别的账号）；删的是当前账号就顺位到剩下第一个。 */
@@ -117,7 +185,10 @@ export function removeAccount(openid) {
 }
 
 export function signOut() {
-  return removeAccount("")
+  const done = removeAccount("")
+  // 号没了，指纹缓存也别留着——下一个登录的号要按它自己的来
+  resetQimei()
+  return done
 }
 
 /** `Set-Cookie` 拆成 map。不能用 get("set-cookie") 再 split(",")——Expires 里有逗号。 */
