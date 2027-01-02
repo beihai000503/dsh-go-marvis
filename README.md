@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h1 align="left">DGM · DSH Go Marvis</h1>
+<h1 align="left">DGM · DSH Go Marvis：新年第一推</h1>
 
 **一条鱼，一部手机。腾讯那条鱼现在在 DSH Go 里开口说话——对话、看图、记忆都能用，电脑不必再开着当代理。**
 
